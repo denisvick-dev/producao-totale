@@ -1296,8 +1296,8 @@ st.caption(
     "Resumo, metas e evolução ficam em abas; o filtro de período acima vale "
     "para todos os números desta página."
 )
-tab_resumo, tab_metas, tab_evolucao, tab_historico, tab_ultimos_meses = st.tabs(
-    ["📊 Resumo", "🎯 Metas e Cenários", "📈 Minha Evolução", "🧾 Histórico das minhas O.S.", "🗓️ Últimos 3 meses"]
+tab_resumo, tab_metas, tab_evolucao, tab_historico, tab_mix_servicos, tab_ultimos_meses = st.tabs(
+    ["📊 Resumo", "🎯 Metas e Cenários", "📈 Minha Evolução", "🧾 Histórico das minhas O.S.", "🧰 Mix de Serviços", "🗓️ Últimos 3 meses"]
 )
 
 with tab_resumo:
@@ -1812,3 +1812,84 @@ with tab_ultimos_meses:
             key="export_producao_3m",
         )
     st.caption("Fonte: competência atual, mês anterior e arquivo histórico de duas competências atrás. Para atualizar o terceiro mês, configure `producao_dois_meses_atras_spreadsheet_id` nos Secrets do Streamlit.")
+
+with tab_mix_servicos:
+    render_section_header("🧰", "Meu mix de serviços")
+    st.caption("Pontos e quantidade de O.S. por categoria, apenas dos seus registros no período selecionado.")
+    col_categoria_servico = Utilitarios.buscar_coluna(
+        df_tec_prod,
+        ["TIPO SERVIÇO", "TIPO SERVICO", "TIPO DE SERVIÇO", "TIPO DE SERVICO", "SERVIÇO", "SERVICO", "TIPO DE OS", "TIPO OS"],
+    )
+    if not col_categoria_servico:
+        st.info("A base atual não possui uma coluna reconhecida de tipo/categoria de serviço.")
+    elif not col_pontos or df_tec_prod.empty:
+        st.info("Não há registros suficientes para montar o mix de serviços.")
+    else:
+        mix_servicos = df_tec_prod[[col_categoria_servico, col_pontos]].copy()
+        mix_servicos["Categoria"] = (
+            mix_servicos[col_categoria_servico]
+            .fillna("Não informado")
+            .astype(str)
+            .str.strip()
+            .replace("", "Não informado")
+        )
+        mix_servicos["Pontos"] = pd.to_numeric(mix_servicos[col_pontos], errors="coerce").fillna(0.0)
+        resumo_mix = mix_servicos.groupby("Categoria", dropna=False).agg(
+            **{"O.S.": ("Pontos", "size"), "Pontos": ("Pontos", "sum")}
+        ).reset_index()
+        resumo_mix["Pontos por O.S."] = resumo_mix["Pontos"] / resumo_mix["O.S."].replace(0, np.nan)
+        resumo_mix["% das O.S."] = resumo_mix["O.S."] / max(int(resumo_mix["O.S."].sum()), 1) * 100
+        resumo_mix["% dos pontos"] = resumo_mix["Pontos"] / max(float(resumo_mix["Pontos"].sum()), 1) * 100
+
+        opcoes_ordem = {"Pontos": "Pontos", "Quantidade de O.S.": "O.S."}
+        ordenar_por = st.radio("Ordenar categorias por", list(opcoes_ordem), horizontal=True, key="mix_servicos_ordenacao")
+        limite_mix = st.slider("Categorias no gráfico", min_value=5, max_value=30, value=15, key="mix_servicos_limite")
+        chave_ordem = opcoes_ordem[ordenar_por]
+        destaque_mix = resumo_mix.sort_values(chave_ordem, ascending=False).head(limite_mix)
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("O.S. no período", f"{int(resumo_mix['O.S.'].sum()):,}".replace(",", "."))
+        m2.metric("Categorias identificadas", str(int(resumo_mix["Categoria"].nunique())))
+        if not destaque_mix.empty:
+            destaque = destaque_mix.iloc[0]
+            m3.metric("Maior categoria", str(destaque["Categoria"]))
+
+        graf1, graf2 = st.columns(2)
+        with graf1:
+            fig_pontos_mix = px.bar(
+                destaque_mix.sort_values("Pontos", ascending=True),
+                x="Pontos", y="Categoria", orientation="h",
+                title="Pontos por categoria", color="Pontos",
+                color_continuous_scale=["#C4B5FD", "#6D28D9"],
+            )
+            fig_pontos_mix.update_layout(height=max(360, 28 * len(destaque_mix)), coloraxis_showscale=False)
+            st.plotly_chart(fig_pontos_mix, use_container_width=True)
+        with graf2:
+            fig_os_mix = px.bar(
+                destaque_mix.sort_values("O.S.", ascending=True),
+                x="O.S.", y="Categoria", orientation="h",
+                title="Quantidade de O.S. por categoria", color="O.S.",
+                color_continuous_scale=["#93C5FD", "#1D4ED8"],
+            )
+            fig_os_mix.update_layout(height=max(360, 28 * len(destaque_mix)), coloraxis_showscale=False)
+            st.plotly_chart(fig_os_mix, use_container_width=True)
+
+        st.subheader("Detalhamento")
+        st.dataframe(
+            resumo_mix.sort_values(chave_ordem, ascending=False),
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                "Pontos": st.column_config.NumberColumn(format="%.2f"),
+                "Pontos por O.S.": st.column_config.NumberColumn(format="%.2f"),
+                "% das O.S.": st.column_config.NumberColumn(format="%.1f%%"),
+                "% dos pontos": st.column_config.NumberColumn(format="%.1f%%"),
+            },
+        )
+        st.download_button(
+            "⬇️ Exportar meu mix de serviços (CSV)",
+            resumo_mix.to_csv(index=False).encode("utf-8-sig"),
+            file_name="meu_mix_servicos.csv",
+            mime="text/csv",
+            key="export_meu_mix_servicos",
+        )

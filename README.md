@@ -106,8 +106,10 @@ IDs históricos são configuráveis por Secrets conforme as competências avanç
 
 `AuthManager.validar_senha()` confirma login e senha **sem abrir sessão** e é
 usada na troca de senha. Somente `AuthManager.login()` autentica o usuário. A
-lista de colaboradores não é mais exibida nas telas públicas; a consulta de
-logins fica restrita à aba `🔐 Logins` do painel Admin. Logins criados ou com
+lista completa de colaboradores não é exibida nas telas públicas. A tela de
+login permite busca por nome (até cinco buscas por sessão), retornando somente
+Login e User quando há uma única correspondência; a gestão/listagem integral segue
+restrita à aba `🔐 Logins` do painel Admin. Logins criados ou com
 senha redefinida pelo Admin são marcados para troca obrigatória no primeiro
 acesso: o usuário só entra no portal após validar a senha inicial e salvar uma
 nova senha. O marcador fica junto ao hash na coluna `Pass` e é removido após a
