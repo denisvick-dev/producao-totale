@@ -1,10 +1,12 @@
 # streamlit_app.py
 import textwrap
 import time
+import unicodedata
 
 import streamlit as st
 
 from utils._auth import AuthManager
+from utils._database import get_db
 
 # ====================================================
 # CONFIGURAÇÃO DA PÁGINA
@@ -145,6 +147,44 @@ def render_sidebar_login() -> None:
         )
 
 
+def _normalizar_nome_busca(valor: object) -> str:
+    texto = str(valor).strip().upper()
+    if texto.lower() in {"", "nan", "none", "<na>"}:
+        return ""
+    texto = " ".join(texto.split())
+    return "".join(
+        char for char in unicodedata.normalize("NFKD", texto)
+        if not unicodedata.combining(char)
+    )
+
+
+def _buscar_conta_por_nome(nome: str) -> list[dict[str, str]]:
+    """Busca por nome completo, sem listar nem retornar senhas dos usuários."""
+    db = get_db()
+    usuarios = db.get_users_dataframe()
+    if usuarios is None or usuarios.empty:
+        return []
+
+    coluna_nome = next(
+        (col for col in usuarios.columns if _normalizar_nome_busca(col) in {"TECNICO", "NOME", "COLABORADOR"}),
+        None,
+    )
+    if not coluna_nome:
+        return []
+    alvo = _normalizar_nome_busca(nome)
+    nomes_normalizados = usuarios[coluna_nome].map(_normalizar_nome_busca)
+    correspondencias = usuarios[nomes_normalizados.str.contains(alvo, regex=False, na=False)]
+    if len(correspondencias) != 1:
+        return []
+
+    linha = correspondencias.iloc[0]
+    conta = {}
+    for campo in ("Login", "User"):
+        valor = str(linha.get(campo, "")).strip()
+        conta[campo] = "" if valor.lower() in {"nan", "none", "<na>"} else valor
+    return [conta]
+
+
 # ====================================================
 # TELA 1: LOGIN
 # ====================================================
@@ -178,10 +218,35 @@ def tela_login() -> None:
                     else:
                         st.error(f"❌ {message}")
 
-        st.caption(
-            "🔒 A consulta de logins é restrita a administradores "
-            "(painel Admin → 🔐 Logins). Em caso de dúvida, fale com seu supervisor."
-        )
+        with st.expander("🔎 Não sabe seu Login ou User? Pesquise pelo nome"):
+            st.caption("Digite seu nome ou parte dele (mínimo de 4 caracteres). Só exibimos o resultado quando há um único cadastro correspondente; senhas nunca são mostradas.")
+            nome_busca = st.text_input("Nome completo", key="busca_nome_acesso")
+            buscar = st.button("Buscar Login e User", key="buscar_identificadores_login")
+            if buscar:
+                tentativas = int(st.session_state.get("busca_nome_tentativas", 0))
+                if tentativas >= 5:
+                    st.warning("Limite de buscas atingido nesta sessão. Fale com seu supervisor.")
+                elif len(_normalizar_nome_busca(nome_busca)) < 4:
+                    st.warning("Informe o nome completo (mínimo de 4 caracteres).")
+                else:
+                    st.session_state["busca_nome_tentativas"] = tentativas + 1
+                    try:
+                        contas = _buscar_conta_por_nome(nome_busca)
+                    except Exception:
+                        contas = []
+                    if len(contas) == 1 and contas[0]["Login"] and contas[0]["User"]:
+                        st.success("Cadastro encontrado. Use um destes identificadores para entrar:")
+                        col_login, col_user = st.columns(2)
+                        col_login.text_input(
+                            "Login", value=contas[0]["Login"], disabled=True,
+                            key=f"login_encontrado_{tentativas + 1}",
+                        )
+                        col_user.text_input(
+                            "User", value=contas[0]["User"], disabled=True,
+                            key=f"user_encontrado_{tentativas + 1}",
+                        )
+                    else:
+                        st.info("Não foi possível localizar um cadastro único com esse nome. Confira a grafia ou fale com seu supervisor.")
         st.markdown("<br>", unsafe_allow_html=True)
         if st.button("Deseja alterar sua senha?", width="stretch"):
             st.session_state["auth_view"] = "trocar_senha"
