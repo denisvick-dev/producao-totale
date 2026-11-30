@@ -112,3 +112,17 @@ senha redefinida pelo Admin são marcados para troca obrigatória no primeiro
 acesso: o usuário só entra no portal após validar a senha inicial e salvar uma
 nova senha. O marcador fica junto ao hash na coluna `Pass` e é removido após a
 troca bem-sucedida.
+
+## Dashboards Administrativos
+
+O Admin dispõe das abas **Últimos 3 meses** e **Insights Admin**. O histórico
+compara pontos, registros, técnicos e equipes por competência e permite detalhar
+uma competência por equipe e técnico. Os sinais de tendência comparam o mês
+atual até a data de hoje ao mesmo número de dias do mês anterior para evitar
+comparar um mês parcial com um mês fechado. Sugestões futuras de painéis (SLA,
+qualidade por equipe, demanda x capacidade e exceções de dados) estão descritas
+na aba Insights, com suas dependências de dados.
+
+As bases históricas do Admin usam `producao_mes_anterior_spreadsheet_id` e
+`producao_dois_meses_atras_spreadsheet_id` nos Secrets. Atualize esses IDs a cada
+nova competência para manter a janela de três meses alinhada.

@@ -19,8 +19,14 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from utils._auth import FIRST_LOGIN_PREFIX
-from utils._config import HEADERS_USERS
+from utils._config import (
+    HEADERS_USERS,
+    get_producao_dois_meses_atras_spreadsheet_id,
+    get_producao_mes_anterior_spreadsheet_id,
+    get_producao_spreadsheet_id,
+)
 from utils._database import get_db
+from utils._datasources import carregar_base_producao as carregar_base_producao_fonte
 
 # ====================================================
 # 1. CONFIGURAÇÃO DA PÁGINA
@@ -227,15 +233,15 @@ def render_sidebar_admin() -> None:
 # ====================================================
 # 5. CARREGAMENTO DAS BASES
 # ====================================================
-SPREADSHEET_ID_PRODUCAO = "11Dp9WdZYUrT_LBvfo07Mi8muKXZykU7v"
 SPREADSHEET_ID_ATIVOS = "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg"
 SPREADSHEET_ID_CONSULTIVO = "1YOWJ0HuGcEP2vJaZwl2kcgrtNgsoMBDs"
 
 
 @st.cache_data(ttl=600, show_spinner=False)
 def carregar_base_producao() -> pd.DataFrame:
+    file_id = get_producao_spreadsheet_id()
     urls_xlsx = [
-        f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID_PRODUCAO}/export?format=xlsx"
+        f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=xlsx"
     ]
     for url in urls_xlsx:
         try:
@@ -260,8 +266,8 @@ def carregar_base_producao() -> pd.DataFrame:
             pass
 
     urls_csv = [
-        f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID_PRODUCAO}/export?format=csv",
-        f"https://drive.google.com/uc?export=download&id={SPREADSHEET_ID_PRODUCAO}",
+        f"https://docs.google.com/spreadsheets/d/{file_id}/export?format=csv",
+        f"https://drive.google.com/uc?export=download&id={file_id}",
     ]
     for url in urls_csv:
         try:
@@ -283,6 +289,12 @@ def carregar_base_producao() -> pd.DataFrame:
         except Exception:
             continue
     return pd.DataFrame()
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def carregar_base_competencia_historica(file_id: str) -> pd.DataFrame:
+    """Carrega arquivo histórico pela mesma rotina resiliente da página pessoal."""
+    return carregar_base_producao_fonte(file_id)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -867,6 +879,12 @@ loader.markdown(
 df_prod = carregar_base_producao()
 df_ativos = carregar_lista_ativos()
 df_consultivo_raw = carregar_base_consultivo()
+df_prod_mes_anterior = carregar_base_competencia_historica(
+    get_producao_mes_anterior_spreadsheet_id()
+)
+df_prod_dois_meses_atras = carregar_base_competencia_historica(
+    get_producao_dois_meses_atras_spreadsheet_id()
+)
 loader.empty()
 
 if df_prod.empty:
@@ -877,6 +895,14 @@ if df_prod.empty:
     st.stop()
 
 df_raw = criar_dataframe_completo(df_prod, df_ativos)
+df_raw_mes_anterior = (
+    criar_dataframe_completo(df_prod_mes_anterior, df_ativos)
+    if not df_prod_mes_anterior.empty else pd.DataFrame()
+)
+df_raw_dois_meses_atras = (
+    criar_dataframe_completo(df_prod_dois_meses_atras, df_ativos)
+    if not df_prod_dois_meses_atras.empty else pd.DataFrame()
+)
 if not df_consultivo_raw.empty and not df_ativos.empty:
     df_consultivo_raw = criar_dataframe_completo(df_consultivo_raw, df_ativos)
 
@@ -940,6 +966,41 @@ if col_origem and col_origem in df_raw.columns:
 df_raw[col_pontos] = Utilitarios.normalizar_pontos(df_raw[col_pontos])
 if col_data:
     df_raw[col_data] = Utilitarios.converter_data(df_raw[col_data]).dt.date
+
+# Janela rolling de três meses para relatórios históricos (mês atual + 2 anteriores).
+_inicio_historico_admin = (pd.Timestamp.today().to_period("M") - 2).start_time.normalize()
+_fim_historico_admin = pd.Timestamp.today().normalize()
+_partes_historico_admin: list[pd.DataFrame] = []
+for _fonte_admin in (df_raw, df_raw_mes_anterior, df_raw_dois_meses_atras):
+    if _fonte_admin is None or _fonte_admin.empty:
+        continue
+    _c_tec = col_tec if col_tec in _fonte_admin.columns else Utilitarios.buscar_coluna(
+        _fonte_admin, ["LOGIN NETSALES", "NOME EQUIPE", "NOME TÉCNICO", "TECNICO", "TÉCNICO", "NOME", "COLABORADOR", "LOGIN", "USER"]
+    )
+    _c_data = col_data if col_data in _fonte_admin.columns else Utilitarios.buscar_coluna(
+        _fonte_admin, ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"]
+    )
+    _c_pts = col_pontos if col_pontos in _fonte_admin.columns else Utilitarios.buscar_coluna(
+        _fonte_admin, ["PONTOS", "PONTO", "PTS", "PONTUACAO", "PREVIA"]
+    )
+    _c_eq = col_equipe if col_equipe and col_equipe in _fonte_admin.columns else Utilitarios.buscar_coluna(
+        _fonte_admin, ["EQUIPE", "NOME EQUIPE", "NOME_EQUIPE", "EQUIPE TÉCNICA"]
+    )
+    if not _c_tec or not _c_data or not _c_pts:
+        continue
+    _parte = pd.DataFrame({
+        "Técnico": _fonte_admin[_c_tec].astype(str).str.strip(),
+        "Data": pd.to_datetime(Utilitarios.converter_data(_fonte_admin[_c_data]), errors="coerce"),
+        "Pontos": Utilitarios.normalizar_pontos(_fonte_admin[_c_pts]),
+        "Equipe": _fonte_admin[_c_eq].astype(str).str.strip() if _c_eq else "Sem equipe",
+    }).dropna(subset=["Data"])
+    _parte = _parte[_parte["Data"].between(_inicio_historico_admin, _fim_historico_admin)]
+    if not _parte.empty:
+        _partes_historico_admin.append(_parte)
+df_historico_admin = (
+    pd.concat(_partes_historico_admin, ignore_index=True)
+    if _partes_historico_admin else pd.DataFrame(columns=["Técnico", "Data", "Pontos", "Equipe"])
+)
 
 # ====================================================
 # 10. PRÉ-PROCESSAMENTO CONSULTIVO
@@ -1418,6 +1479,8 @@ st.divider()
     tab_diagnostico,
     tab_capacidade,
     tab_mapa,
+    tab_historico_3m,
+    tab_insights_admin,
     tab_consultivo,
     tab_logins,
 ) = st.tabs(
@@ -1428,6 +1491,8 @@ st.divider()
         "📊 Diagnóstico",
         "⚖️ Capacidade",
         "🗺️ Mapa Operacional",
+        "🗓️ Últimos 3 meses",
+        "💡 Insights Admin",
         "💼 Visão Consultivo",
         "🔐 Logins",
     ]
@@ -1925,6 +1990,131 @@ with tab_mapa:
             st.metric("Locais mapeados", f"{len(local):,}".replace(",", "."))
             st.map(local.rename(columns={"_lat": "lat", "_lon": "lon"}), latitude="lat", longitude="lon", size="OS", color="#F97316", zoom=5)
             st.caption(f"Exibindo {len(pontos_mapa):,} registros com coordenadas válidas de {len(df_filtered):,} registros filtrados.")
+
+with tab_historico_3m:
+    render_section_header("🗓️", "Produção da operação · últimos 3 meses")
+    st.caption("Comparativo das competências atual e das duas anteriores, carregadas da pasta histórica. Os valores do mês em andamento são acumulados até a data disponível.")
+    if df_historico_admin.empty:
+        st.warning("Não foi possível montar o histórico. Confira os Secrets das planilhas das competências anterior e de dois meses atrás.")
+    else:
+        historico_admin = df_historico_admin.copy()
+        historico_admin["Competência"] = historico_admin["Data"].dt.to_period("M").dt.to_timestamp()
+        resumo_mensal_admin = historico_admin.groupby("Competência", sort=True).agg(
+            Pontos=("Pontos", "sum"),
+            Registros=("Pontos", "size"),
+            Técnicos=("Técnico", "nunique"),
+            Equipes=("Equipe", "nunique"),
+            **{"Dias com produção": ("Data", lambda s: s.dt.normalize().nunique())},
+        ).reset_index()
+        resumo_mensal_admin["Mês"] = resumo_mensal_admin["Competência"].dt.strftime("%m/%Y")
+        kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+        kpi1.metric("Pontos nos 3 meses", f"{historico_admin['Pontos'].sum():,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+        kpi2.metric("Registros de O.S.", f"{len(historico_admin):,}".replace(",", "."))
+        kpi3.metric("Técnicos com atividade", f"{historico_admin['Técnico'].nunique():,}".replace(",", "."))
+        kpi4.metric("Competências disponíveis", str(len(resumo_mensal_admin)))
+
+        left, right = st.columns([1.2, 1])
+        with left:
+            fig_hist_admin = px.bar(
+                resumo_mensal_admin, x="Mês", y="Pontos", text_auto=".2s",
+                title="Pontos por competência", color="Pontos",
+                color_continuous_scale=["#93C5FD", "#012869"],
+            )
+            fig_hist_admin.update_layout(showlegend=False, coloraxis_showscale=False)
+            st.plotly_chart(fig_hist_admin, use_container_width=True)
+        with right:
+            st.subheader("Resumo mensal")
+            st.dataframe(
+                resumo_mensal_admin[["Mês", "Pontos", "Registros", "Técnicos", "Equipes", "Dias com produção"]],
+                hide_index=True, use_container_width=True,
+                column_config={"Pontos": st.column_config.NumberColumn(format="%.2f")},
+            )
+
+        meses_disponiveis = resumo_mensal_admin["Competência"].sort_values().tolist()
+        mes_detalhe = st.selectbox(
+            "Competência para detalhamento por equipe/técnico",
+            meses_disponiveis,
+            index=len(meses_disponiveis) - 1,
+            format_func=lambda d: d.strftime("%m/%Y"),
+            key="admin_historico_3m_mes",
+        )
+        detalhe_mes = historico_admin[historico_admin["Competência"] == mes_detalhe]
+        dleft, dright = st.columns(2)
+        with dleft:
+            equipe_mes = detalhe_mes.groupby("Equipe", dropna=False).agg(
+                Pontos=("Pontos", "sum"), Técnicos=("Técnico", "nunique"), Registros=("Pontos", "size")
+            ).reset_index().sort_values("Pontos", ascending=False)
+            st.subheader("Produção por equipe")
+            st.dataframe(equipe_mes, hide_index=True, use_container_width=True)
+        with dright:
+            tecnico_mes = detalhe_mes.groupby("Técnico", dropna=False).agg(
+                Pontos=("Pontos", "sum"), Registros=("Pontos", "size"),
+                **{"Dias ativos": ("Data", lambda s: s.dt.normalize().nunique())},
+            ).reset_index().sort_values("Pontos", ascending=False)
+            st.subheader("Top técnicos")
+            st.dataframe(tecnico_mes.head(20), hide_index=True, use_container_width=True)
+        st.download_button(
+            "⬇️ Exportar resumo dos 3 meses (CSV)",
+            resumo_mensal_admin.drop(columns=["Competência"]).to_csv(index=False).encode("utf-8-sig"),
+            file_name="operacao_ultimos_3_meses.csv", mime="text/csv", key="export_admin_3m",
+        )
+
+with tab_insights_admin:
+    render_section_header("💡", "Insights e sugestões para Admin")
+    st.caption("Sinais de apoio à decisão baseados na produção carregada. São alertas descritivos, não diagnósticos de causa.")
+    if df_historico_admin.empty:
+        st.info("Os insights aparecem quando houver histórico válido das competências carregadas.")
+    else:
+        insight_df = df_historico_admin.copy()
+        insight_df["Competência"] = insight_df["Data"].dt.to_period("M")
+        competencia_atual = pd.Timestamp.today().to_period("M")
+        competencia_anterior = competencia_atual - 1
+        hoje = pd.Timestamp.today().normalize()
+        inicio_atual = competencia_atual.start_time
+        inicio_anterior = competencia_anterior.start_time
+        fim_anterior = min(
+            competencia_anterior.end_time.normalize(),
+            inicio_anterior + pd.Timedelta(days=max(hoje.day - 1, 0)),
+        )
+        atual_mtd = insight_df[
+            (insight_df["Competência"] == competencia_atual)
+            & (insight_df["Data"].between(inicio_atual, hoje))
+        ]
+        anterior_mtd = insight_df[
+            (insight_df["Competência"] == competencia_anterior)
+            & (insight_df["Data"].between(inicio_anterior, fim_anterior))
+        ]
+        col1, col2 = st.columns(2)
+        pontos_atual_mtd = float(atual_mtd["Pontos"].sum())
+        pontos_anterior_mtd = float(anterior_mtd["Pontos"].sum())
+        variacao_mtd = ((pontos_atual_mtd - pontos_anterior_mtd) / abs(pontos_anterior_mtd) * 100) if pontos_anterior_mtd else None
+        col1.metric("Pontos no mês atual", f"{pontos_atual_mtd:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+        col2.metric("Variação vs. mesmo número de dias do mês anterior", f"{variacao_mtd:+.1f}%" if variacao_mtd is not None else "Sem histórico comparável")
+        if variacao_mtd is not None:
+            if variacao_mtd <= -15:
+                st.warning("A produção acumulada caiu 15% ou mais em relação ao mesmo número de dias do mês anterior. Sugestão: investigar mudanças de demanda, cobertura e composição dos serviços.")
+            elif variacao_mtd >= 15:
+                st.success("A produção acumulada subiu 15% ou mais em relação ao mesmo número de dias do mês anterior.")
+            else:
+                st.info("A produção está dentro de uma variação de ±15% no comparativo de períodos equivalentes.")
+        else:
+            st.info("Não há base anterior suficiente para comparar o mês atual até o mesmo dia.")
+
+        if col_equipe and col_equipe in df_filtered.columns:
+            st.markdown("#### Equipes que merecem acompanhamento")
+            st.caption("A lista usa pontos no período atualmente filtrado no painel e sinaliza menor volume; volume não equivale a capacidade ou qualidade.")
+            equipes_atencao = df_filtered.groupby(col_equipe, dropna=False).agg(
+                Pontos=(col_pontos, "sum"), Técnicos=(col_tec, "nunique"), Registros=(col_pontos, "size")
+            ).reset_index().sort_values("Pontos", ascending=True).head(5)
+            st.dataframe(equipes_atencao, hide_index=True, use_container_width=True)
+        with st.expander("Sugestões de próximos dashboards administrativos"):
+            st.markdown(
+                "- **SLA e envelhecimento de O.S.** — prioriza pendências por prazo; requer datas de abertura, status e SLA confiáveis.\n"
+                "- **Qualidade consolidada por equipe** — identifica tendências nos indicadores; requer associar as abas de indicadores à equipe e manter acesso restrito a Admin.\n"
+                "- **Previsão de demanda x capacidade** — apoia escala e distribuição; requer histórico de demanda e disponibilidade planejada.\n"
+                "- **Painel de exceções de dados** — localiza O.S. sem técnico, data ou pontos; requer regras operacionais aprovadas."
+            )
+
 
 # ====================================================
 # ── TAB 7: CONSULTIVO ──
