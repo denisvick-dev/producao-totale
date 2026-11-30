@@ -1474,9 +1474,18 @@ def injetar_css_menu_nomes(
         }}"""
         )
 
-    if not admin:
+    if admin:
+        # A conta Admin usa o painel administrativo como entrada principal e
+        # vê somente esse destino no menu multipágina.
+        for slug in mapa:
+            if slug != "admin":
+                regras.append(
+                    f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
+                    '{ display: none !important; }'
+                )
+    else:
         regras.append(
-            '[data-testid="stSidebarNav"] a[href*="admin"] { display: none !important; }'
+            '[data-testid="stSidebarNav"] li:has(a[href*="admin"]) { display: none !important; }'
         )
 
     regras.append(

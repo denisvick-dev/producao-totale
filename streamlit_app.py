@@ -17,6 +17,14 @@ st.set_page_config(
 )
 
 PAGINA_INICIO = "pages/home.py"
+PAGINA_ADMIN = "pages/admin.py"
+
+
+def direcionar_pagina_inicial() -> None:
+    """Abre o landing page compatível com o perfil da sessão autenticada."""
+    destino = PAGINA_ADMIN if st.session_state.get("is_admin", False) else PAGINA_INICIO
+    st.switch_page(destino)
+
 
 # ====================================================
 # ESTADO DA SESSÃO (ROTEAMENTO)
@@ -28,7 +36,7 @@ if "auth_view" not in st.session_state:
     st.session_state["auth_view"] = "login"  # 'login' ou 'trocar_senha'
 
 if st.session_state["authenticated"]:
-    st.switch_page(PAGINA_INICIO)
+    direcionar_pagina_inicial()
 
 auth = AuthManager()
 
@@ -166,7 +174,7 @@ def tela_login() -> None:
                     if success:
                         if st.session_state.get("force_password_change", False):
                             st.rerun()
-                        st.switch_page(PAGINA_INICIO)
+                        direcionar_pagina_inicial()
                     else:
                         st.error(f"❌ {message}")
 
