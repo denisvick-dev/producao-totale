@@ -1907,7 +1907,16 @@ with tab_capacidade:
         st.info("Não há registros para o período e filtros selecionados.")
     else:
         df_carga["_PONTOS_NUM"] = pd.to_numeric(df_carga[col_pontos], errors="coerce").fillna(0)
-        agrupadores = [col_tec] + ([col_equipe] if col_equipe and col_equipe in df_carga.columns else [])
+        # Os aliases podem resolver a coluna de técnico e a de equipe para o
+        # mesmo cabeçalho (por exemplo, "Nome Equipe"). Remova duplicatas para
+        # evitar que reset_index tente inserir o nome duas vezes.
+        agrupadores = list(
+            dict.fromkeys(
+                col
+                for col in (col_tec, col_equipe)
+                if col and col in df_carga.columns
+            )
+        )
         carga = df_carga.groupby(agrupadores, dropna=False).agg(
             **{"O.S.": (col_pontos, "size"), "Pontos": ("_PONTOS_NUM", "sum")}
         ).reset_index()
