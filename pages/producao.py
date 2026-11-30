@@ -1410,94 +1410,51 @@ with tab_resumo:
             unsafe_allow_html=True,
         )
     # ====================================================
-    # MINI-DASHBOARD DO MÊS ANTERIOR
+    # HISTÓRICO OPERACIONAL DOS ÚLTIMOS 3 MESES
     # ====================================================
     st.write("")
     with st.container(border=True):
-        render_section_header("📅", "Histórico Operacional — Mês Anterior")
-
-        if not df_prod_mes_ant.empty:
-            dias_com_os_ant = 1
-            if col_data_ant and col_data_ant in df_prod_mes_ant.columns:
-                datas_validas_ant = pd.to_datetime(df_prod_mes_ant[col_data_ant]).dropna()
-                dias_com_os_ant = max(datas_validas_ant.dt.normalize().nunique(), 1)
-
-            media_diaria_ant = pontos_mes_anterior / dias_com_os_ant
-            media_pontos_ant = (
-                pontos_mes_anterior / t_os_mes_anterior if t_os_mes_anterior > 0 else 0.0
+        render_section_header("📅", "Histórico Operacional — Últimos 3 Meses")
+        if not resumo_3m.empty:
+            colunas_mes = st.columns(min(len(resumo_3m), 3))
+            for coluna_mes, (_, linha_mes) in zip(colunas_mes, resumo_3m.tail(3).iterrows()):
+                with coluna_mes:
+                    st.markdown(
+                        _criar_card_tooltip(
+                            f"Produção {linha_mes['Competência']}",
+                            Utilitarios.formatar_numero(linha_mes["Pontos"], 2),
+                            "azul",
+                            f"{int(linha_mes['O.S.'])} O.S. · {int(linha_mes['Dias com produção'])} dias com produção",
+                            "📊",
+                            "Total de pontos pessoais na competência, filtrado para o técnico autenticado.",
+                        ),
+                        unsafe_allow_html=True,
+                    )
+            fig_historico_resumo = go.Figure(
+                go.Bar(
+                    x=resumo_3m["Competência"],
+                    y=resumo_3m["Pontos"],
+                    text=resumo_3m["Pontos"].map(lambda valor: Utilitarios.formatar_numero(valor, 2)),
+                    textposition="outside",
+                    marker_color="#7C3AED",
+                )
             )
-
-            km1, km2, km3, km4 = st.columns(4)
-            with km1:
-                st.markdown(
-                    _criar_card_tooltip(
-                        "O.S. Mês Anterior",
-                        str(t_os_mes_anterior),
-                        "cinza",
-                        "Volume total concluído",
-                        "📋",
-                        "Quantidade de ordens executadas no mês fechado",
-                    ),
-                    unsafe_allow_html=True,
-                )
-            with km2:
-                st.markdown(
-                    _criar_card_tooltip(
-                        "Pontos Mês Anterior",
-                        Utilitarios.formatar_numero(pontos_mes_anterior, 2),
-                        "roxo",
-                        f"Prod: {Utilitarios.formatar_numero(pontos_prod_mes_ant, 2)} | Gpon: {Utilitarios.formatar_numero(pontos_gpon_mes_ant, 2)}",
-                        "🏆",
-                        "Pontuação acumulada consolidada",
-                    ),
-                    unsafe_allow_html=True,
-                )
-            with km3:
-                st.markdown(
-                    _criar_card_tooltip(
-                        "Média Pontos/Dia (Ant)",
-                        Utilitarios.formatar_numero(media_diaria_ant, 2),
-                        "verde",
-                        f"Em {dias_com_os_ant} dias de produção",
-                        "⚡",
-                        "Pontos totais do mês passado dividido por dias trabalhados",
-                    ),
-                    unsafe_allow_html=True,
-                )
-            with km4:
-                st.markdown(
-                    _criar_card_tooltip(
-                        "Média por O.S. (Ant)",
-                        Utilitarios.formatar_numero(media_pontos_ant, 2),
-                        "azul",
-                        "Densidade de pontos por visita",
-                        "📊",
-                        "Pontos totais ÷ quantidade de O.S. no mês passado",
-                    ),
-                    unsafe_allow_html=True,
-                )
-
-            status_final_ant = "🔴 Não Atingida"
-            cor_feedback = "alerta"
-            for meta in sorted(METAS_MENSAIS, reverse=True):
-                if pontos_mes_anterior >= meta:
-                    status_final_ant = f"🏆 Meta de {meta} Pontos Atingida!"
-                    cor_feedback = "ok"
-                    break
-
-            st.write("")
-            render_insight(
-                f"**Status de Fechamento do Mês Anterior:** {status_final_ant} "
-                f"com total de **{Utilitarios.formatar_numero(pontos_mes_anterior, 2)}** pontos acumulados.",
-                tipo=cor_feedback,
+            fig_historico_resumo.update_layout(
+                height=280,
+                margin=dict(l=10, r=10, t=20, b=10),
+                xaxis_title="Competência",
+                yaxis_title="Pontos",
+                showlegend=False,
+            )
+            st.plotly_chart(
+                fig_historico_resumo,
+                use_container_width=True,
+                config={"displayModeBar": False},
             )
         else:
-            st.info(
-                "💡 Nenhum dado de histórico do mês anterior foi encontrado para o seu perfil."
-            )
+            st.info("Não foram encontrados dados pessoais para as três competências carregadas.")
 
     st.write("---")
-
 
 with tab_metas:
     # ====================================================
