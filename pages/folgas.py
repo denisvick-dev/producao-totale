@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import streamlit as st
 
-from utils._config import get_folgas_spreadsheet_id
 from utils._folgas import CODIGOS, FOLGAS, carregar_escala, normalizar
 
 st.set_page_config(
@@ -68,6 +67,10 @@ render_hero_totale_1(
     icone="calendar_month",
     badge="Escala atualizada a partir da planilha operacional",
 )
+st.info(
+    "🚧 **Página em desenvolvimento** — estamos aprimorando esta consulta. "
+    "Confira a planilha original e valide eventuais divergências com a liderança."
+)
 
 with st.spinner("Carregando a escala de folgas…"):
     escala = carregar_escala()
@@ -90,8 +93,7 @@ hoje = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 
 st.markdown(
     f'<div class="folgas-note"><b>Período da escala:</b> {periodo} &nbsp;·&nbsp; '
-    f'<b>{len(records)}</b> colaboradores na base. Os dados são atualizados automaticamente a cada 10 minutos. '
-    f'<a href="https://docs.google.com/spreadsheets/d/{get_folgas_spreadsheet_id()}/edit" target="_blank" rel="noopener noreferrer">Abrir planilha original ↗</a></div>',
+    f'<b>{len(records)}</b> colaboradores na base. Os dados são atualizados automaticamente a cada 10 minutos.</div>',
     unsafe_allow_html=True,
 )
 
