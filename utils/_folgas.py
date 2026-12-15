@@ -155,16 +155,28 @@ def parse_rows(rows: list[list[Any]]) -> dict[str, Any]:
                 days[work_date] = code
         if not days:
             continue
+        identity_columns = {name_index, login_index, registration_index}
+        resumo = {
+            str(label).strip(): cell(column)
+            for column, label in enumerate(header)
+            if column not in dates
+            and column not in identity_columns
+            and str(label).strip()
+            and cell(column)
+        }
         records.append({
             "registro": cell(registration_index),
             "login": login.upper(),
             "nome": name,
             "dias": days,
+            "resumo": resumo,
         })
 
     if not records:
         raise ValueError("Não encontrei colaboradores com dias de escala na planilha.")
-    all_dates = sorted({work_date for record in records for work_date in record["dias"]})
+    # Keep every date from the sheet header, including a day with no code entered
+    # for any employee, so the dashboard can surface missing coverage explicitly.
+    all_dates = sorted(set(dates.values()))
     return {"records": records, "dates": all_dates}
 
 
