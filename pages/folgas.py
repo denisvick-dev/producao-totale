@@ -351,9 +351,4 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-with st.expander("Ver escala em tabela", expanded=False):
-    escala_pessoal = agenda.copy()
-    escala_pessoal["Data"] = escala_pessoal["Data"].map(lambda d: d.strftime("%d/%m/%Y"))
-    st.dataframe(escala_pessoal, use_container_width=True, hide_index=True)
-
 st.caption("Fonte: escala compartilhada no Google Drive. Em caso de divergência, confirme com a liderança.")
