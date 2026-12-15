@@ -18,7 +18,7 @@ import pandas as pd
 import streamlit as st
 
 from utils._folgas import CODIGOS as CODIGOS_FOLGAS
-from utils._folgas import carregar_escala, proxima_folga
+from utils._folgas import FOLGAS, carregar_escala
 from utils._home_data import (
     resumo_consultivo,
     resumo_indicadores,
@@ -123,27 +123,20 @@ with st.spinner("Reunindo seu resumo..."):
                 None,
             )
             if registro_folgas:
-                folga_proxima = proxima_folga(registro_folgas, hoje_local)
+                data_folga_amanha = hoje_local + timedelta(days=1)
+                codigo_amanha = str(
+                    registro_folgas.get("dias", {}).get(data_folga_amanha, "")
+                ).strip().upper()
+                if codigo_amanha in FOLGAS:
+                    folga_proxima = (data_folga_amanha, codigo_amanha)
         except Exception:
             # Uma falha na fonte de escala não deve impedir a abertura da página inicial.
             folga_proxima = None
 
 if folga_proxima:
     data_folga, codigo_folga = folga_proxima
-    dias_ate_folga = (data_folga - hoje_local).days
-    dias_semana = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
-    if dias_ate_folga == 0:
-        chamada_folga = "Sua folga é hoje!"
-        data_folga_texto = f"Hoje · {data_folga.strftime('%d/%m/%Y')}"
-    elif dias_ate_folga == 1:
-        chamada_folga = "Sua próxima folga é amanhã!"
-        data_folga_texto = f"Amanhã · {data_folga.strftime('%d/%m/%Y')}"
-    else:
-        chamada_folga = "Sua próxima folga está chegando"
-        data_folga_texto = (
-            f"{dias_semana[data_folga.weekday()].title()} · "
-            f"{data_folga.strftime('%d/%m/%Y')} · em {dias_ate_folga} dias"
-        )
+    chamada_folga = "Sua folga é amanhã!"
+    data_folga_texto = f"Amanhã · {data_folga.strftime('%d/%m/%Y')}"
     descricao_folga = CODIGOS_FOLGAS.get(codigo_folga, "Folga")
     st.markdown(
         f"<div role='status' style='display:flex;align-items:center;gap:18px;flex-wrap:wrap;"
