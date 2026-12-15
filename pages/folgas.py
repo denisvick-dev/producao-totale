@@ -13,7 +13,7 @@ import streamlit as st
 from utils._folgas import CODIGOS, FOLGAS, carregar_escala, normalizar
 
 st.set_page_config(
-    page_title="Folgas e Escala | TOTALE",
+    page_title="Nova Escala 5x2 | TOTALE",
     page_icon="🗓️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -139,7 +139,7 @@ st.markdown(
 )
 
 render_hero_totale_1(
-    titulo="Folgas e Escala",
+    titulo="Nova Escala 5x2",
     subtitulo="Consulte seus dias de descanso e acompanhe a escala do período.",
     icone="calendar_month",
     badge="Escala atualizada a partir da planilha operacional",
@@ -180,13 +180,6 @@ datas_calendario = [
 ]
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
-st.markdown(
-    f"<div class='folgas-period'><div><div class='folgas-period-label'>Período completo na planilha</div>"
-    f"<div class='folgas-period-date'>{html.escape(periodo)}</div></div><div class='folgas-period-meta'>"
-    f"<span class='folgas-pill'><strong>{len(records)}</strong> colaboradores</span>"
-    "<span class='folgas-pill'>⟳ Atualização automática · 10 min</span></div></div>",
-    unsafe_allow_html=True,
-)
 
 
 def status_label(code: str) -> str:
