@@ -1,0 +1,202 @@
+"""Leitura e normalização da escala de folgas do Google Sheets."""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+import unicodedata
+from datetime import date, datetime
+from typing import Any
+
+import pandas as pd
+import requests
+import streamlit as st
+
+from utils._config import get_credentials_dict, get_folgas_spreadsheet_id
+
+logger = logging.getLogger(__name__)
+
+
+FOLGAS = {"F", "FC", "FF"}
+CODIGOS = {
+    "T": "Trabalho",
+    "F": "Folga",
+    "FC": "Folga compensatória",
+    "FF": "Feriado / descanso",
+    "PD": "Plantão de domingo",
+    "PF": "Plantão de feriado",
+    "ATEST.": "Atestado",
+    "INOP.": "Inoperante / afastamento",
+    "FÉRIAS": "Férias",
+}
+
+
+def normalizar(texto: Any) -> str:
+    valor = str(texto or "").strip().upper()
+    return "".join(
+        caractere
+        for caractere in unicodedata.normalize("NFKD", valor)
+        if not unicodedata.combining(caractere)
+    )
+
+
+def _as_rows_from_xlsx(content: bytes) -> list[list[Any]]:
+    """Lê a primeira aba sem cabeçalho para preservar as duas linhas de título."""
+    frame = pd.read_excel(io.BytesIO(content), header=None, sheet_name=0, engine="openpyxl")
+    return frame.where(pd.notna(frame), "").values.tolist()
+
+
+def _parse_date(value: Any, default_year: int | None = None) -> date | None:
+    if value is None or str(value).strip() == "":
+        return None
+    if isinstance(value, pd.Timestamp):
+        return value.date()
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    if isinstance(value, (int, float)) and 1 <= value <= 100000:
+        try:
+            return (pd.Timestamp("1899-12-30") + pd.to_timedelta(float(value), unit="D")).date()
+        except (OverflowError, ValueError):
+            return None
+    text = str(value).strip()
+    if default_year and re.fullmatch(r"\d{1,2}[/-]\d{1,2}", text):
+        try:
+            if "/" in text:
+                return datetime.strptime(f"{text}/{default_year}", "%d/%m/%Y").date()
+            return datetime.strptime(f"{text}-{default_year}", "%d-%m-%Y").date()
+        except ValueError:
+            return None
+    try:
+        parsed = pd.to_datetime(text, dayfirst=True, errors="coerce")
+        return None if pd.isna(parsed) else parsed.date()
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_rows(rows: list[list[Any]]) -> dict[str, Any]:
+    """Converte linhas de escala (cabeçalhos em duas linhas) em registros."""
+    header_index = next(
+        (
+            index
+            for index, row in enumerate(rows)
+            if any(normalizar(cell) == "COLABORADOR" for cell in row)
+        ),
+        None,
+    )
+    if header_index is None or header_index + 1 >= len(rows):
+        raise ValueError("Não encontrei o cabeçalho de colaboradores na escala.")
+
+    header = rows[header_index]
+    header_map = {normalizar(value): index for index, value in enumerate(header) if str(value).strip()}
+    row_dates = rows[header_index + 1]
+    year_matches = [
+        int(year)
+        for row in rows[: header_index + 1]
+        for value in row
+        for year in re.findall(r"(?:19|20)\d{2}", str(value))
+    ]
+    year = year_matches[0] if year_matches else date.today().year
+    dates: dict[int, date] = {}
+    previous_month: int | None = None
+    for index, value in enumerate(row_dates):
+        date_text = str(value).strip()
+        if not date_text:
+            continue
+        parsed = _parse_date(value, year)
+        if parsed is None:
+            continue
+        # CSV exports often omit the year from day labels (e.g. 30/12, 01/01).
+        # Move to the next year when the header crosses December → January.
+        if re.fullmatch(r"\d{1,2}[/-]\d{1,2}", date_text) and previous_month and parsed.month < previous_month:
+            year += 1
+            parsed = _parse_date(value, year)
+        dates[index] = parsed
+        previous_month = parsed.month
+    if not dates:
+        raise ValueError("A escala não contém datas reconhecíveis na linha de cabeçalho.")
+
+    name_index = header_map["COLABORADOR"]
+    login_index = header_map.get("LOGIN")
+    registration_index = header_map.get("RE")
+    records: list[dict[str, Any]] = []
+
+    for row in rows[header_index + 2 :]:
+        def cell(index: int | None) -> str:
+            if index is None or index >= len(row):
+                return ""
+            value = row[index]
+            return "" if value is None else str(value).strip()
+
+        name = cell(name_index)
+        login = cell(login_index)
+        if not name or not login or normalizar(name) in {"TECNICOS TRABALHANDO NO DIA", "PERCENTUAL DE TECNICOS FOLGANDO NO DIA", "TECNICOS FOLGANDO NO DIA", "TOTAL EQUIPE CONSIDERADA", "LEGENDA"}:
+            continue
+        if normalizar(name) in {"NAN", "NONE"} or normalizar(login) in {"NAN", "NONE"}:
+            continue
+
+        days = {}
+        for column, work_date in dates.items():
+            code = cell(column).upper()
+            if code:
+                days[work_date] = code
+        if not days:
+            continue
+        records.append({
+            "registro": cell(registration_index),
+            "login": login.upper(),
+            "nome": name,
+            "dias": days,
+        })
+
+    if not records:
+        raise ValueError("Não encontrei colaboradores com dias de escala na planilha.")
+    all_dates = sorted({work_date for record in records for work_date in record["dias"]})
+    return {"records": records, "dates": all_dates}
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def carregar_escala(sheet_id: str | None = None) -> dict[str, Any] | None:
+    """Tenta exportação pública e depois acesso via service account."""
+    spreadsheet_id = sheet_id or get_folgas_spreadsheet_id()
+    if not spreadsheet_id:
+        return None
+
+    url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/export?format=xlsx"
+    try:
+        response = requests.get(url, timeout=(5, 25))
+        if response.status_code == 200 and response.content.startswith(b"PK"):
+            try:
+                return parse_rows(_as_rows_from_xlsx(response.content))
+            except Exception:
+                logger.warning("Exportação XLSX da escala não pôde ser interpretada; tentando CSV.", exc_info=True)
+    except requests.RequestException:
+        logger.warning("Falha ao baixar exportação pública da escala.", exc_info=True)
+
+    # Exportação CSV preserva datas como strings (DD/MM) e funciona bem em planilhas públicas.
+    try:
+        response = requests.get(
+            f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/export?format=csv",
+            timeout=(5, 25),
+        )
+        if response.status_code == 200 and len(response.content) > 100:
+            try:
+                frame = pd.read_csv(io.BytesIO(response.content), header=None, dtype=str, keep_default_na=False)
+                return parse_rows(frame.values.tolist())
+            except Exception:
+                logger.warning("Exportação CSV da escala não pôde ser interpretada.", exc_info=True)
+    except requests.RequestException:
+        logger.warning("Falha ao baixar CSV público da escala.", exc_info=True)
+
+    try:
+        credentials = get_credentials_dict()
+        if credentials:
+            import gspread
+
+            worksheet = gspread.service_account_from_dict(credentials).open_by_key(spreadsheet_id).sheet1
+            return parse_rows(worksheet.get_all_values())
+    except Exception:
+        logger.exception("Não foi possível abrir a escala via service account.")
+    return None
