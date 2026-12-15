@@ -41,6 +41,17 @@ def normalizar(texto: Any) -> str:
     )
 
 
+def proxima_folga(record: dict[str, Any], a_partir_de: date) -> tuple[date, str] | None:
+    """Devolve a próxima data de descanso (F, FC ou FF), incluindo hoje."""
+    dias = record.get("dias", {})
+    candidatos = sorted(
+        (dia, str(codigo).strip().upper())
+        for dia, codigo in dias.items()
+        if dia >= a_partir_de and str(codigo).strip().upper() in FOLGAS
+    )
+    return candidatos[0] if candidatos else None
+
+
 def _as_rows_from_xlsx(content: bytes) -> list[list[Any]]:
     """Lê a primeira aba sem cabeçalho para preservar as duas linhas de título."""
     frame = pd.read_excel(io.BytesIO(content), header=None, sheet_name=0, engine="openpyxl")
