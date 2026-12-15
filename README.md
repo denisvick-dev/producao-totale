@@ -7,7 +7,8 @@ metas e indicadores operacionais.
 
 - `streamlit_app.py`: autenticação e entrada do portal.
 - `pages/home.py`: Visão Geral unificada (página inicial após o login).
-- `pages/`: visões de Início, Produção, Consultivo, Indicadores e Admin.
+- `pages/folgas.py`: consulta pessoal da escala de folgas e visão da equipe para perfis administrativos.
+- `pages/`: visões de Início, Folgas, Produção, Consultivo, Indicadores e Admin.
 - `components/`: design system e componentes visuais reutilizáveis.
 - `utils/`: autenticação, banco, prévias da Visão Geral, configurações e leitura centralizada das bases.
 - `utils/_datasources.py`: loader único das bases de produção (abas `Prod` + `Gpon`), com validação de HTML, fallbacks de XLSX/CSV/Drive e acesso autenticado por service account.
@@ -64,6 +65,19 @@ indicadores_spreadsheet_id = "SEU_ID_AQUI"
 Alternativamente, preencha `INDICADORES_SPREADSHEET_ID` em
 `utils/_config.py`. A planilha pode ser lida por exportação pública ou, se
 estiver restrita, pela service account configurada em `gcp_service_account`.
+
+## Folgas e Escala
+
+A página `pages/folgas.py` lê a primeira aba da planilha **Escala ABCDM**
+(`FOLGAS_SPREADSHEET_ID` em `utils/_config.py`, substituível pelo Secret
+`folgas_spreadsheet_id`). Cada técnico autenticado consulta somente sua escala,
+localizada pelo login; perfis administrativos também podem abrir o resumo da
+equipe por dia. A fonte é atualizada em cache a cada 10 minutos e pode ser
+exportada publicamente ou compartilhada com a service account `gcp_service_account`.
+
+A legenda exibida é a da planilha: `T` trabalho, `F` folga, `FC` folga
+compensatória, `FF` feriado/descanso, `PD` plantão de domingo e `PF` plantão de
+feriado. Em caso de falha de acesso, confira a permissão de leitura da planilha.
 
 ## Blocos HTML
 

@@ -11,6 +11,7 @@ PRODUCAO_MES_ANTERIOR_SPREADSHEET_ID: str = "1vGWZaUL9AHLKHSr5gD0yoOx4dqYaAyHf"
 PRODUCAO_DOIS_MESES_ATRAS_SPREADSHEET_ID: str = "1V5uFByW6gSg4FRCDYAqw9CPY0WFknmok"
 ATIVOS_SPREADSHEET_ID: str = "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg"
 CONSULTIVO_SPREADSHEET_ID: str = "1YOWJ0HuGcEP2vJaZwl2kcgrtNgsoMBDs"
+FOLGAS_SPREADSHEET_ID: str = "1M4PURv2GlzpZkDu3_gfmIsU7hXxlzUwdgA3b91assiM"
 
 # Planilha (Excel/Google Sheets) com as abas operacionais de indicadores:
 # Geoloc_Os, OS_Digital, Aderencia_Ura, Nr35, Tec1 e Baixa_Pda.
@@ -73,3 +74,8 @@ def get_indicadores_spreadsheet_id() -> str:
 def get_ativos_spreadsheet_id() -> str:
     """ID da planilha Lista Ativos (Secret > ``utils/_config.py``)."""
     return _segredo("ativos_spreadsheet_id") or ATIVOS_SPREADSHEET_ID
+
+
+def get_folgas_spreadsheet_id() -> str:
+    """ID da escala de folgas (Secret > ``utils/_config.py``)."""
+    return _segredo("folgas_spreadsheet_id") or FOLGAS_SPREADSHEET_ID

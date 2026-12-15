@@ -1416,6 +1416,7 @@ def render_sidebar_portal(
 # ====================================================
 PAGINAS_MENU: dict[str, str] = {
     "home": "🏠 Início",
+    "folgas": "🗓️ Folgas e Escala",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
     "indicadores": "⚡ Indicadores",
@@ -1475,10 +1476,10 @@ def injetar_css_menu_nomes(
         )
 
     if admin:
-        # A conta Admin usa o painel administrativo como entrada principal e
-        # vê somente esse destino no menu multipágina.
+        # A conta Admin usa o painel administrativo como entrada principal,
+        # mantendo também o acesso à visão operacional da escala.
         for slug in mapa:
-            if slug != "admin":
+            if slug not in {"admin", "folgas"}:
                 regras.append(
                     f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
                     '{ display: none !important; }'
