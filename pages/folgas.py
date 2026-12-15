@@ -329,7 +329,7 @@ proximas = folgas[folgas["Data"] >= hoje].copy()
 domingos = int(folgas[folgas["Data"].map(lambda d: d.weekday() == 6)].shape[0])
 
 render_section_header(
-    "event_available",
+    "🗓️",
     f"Olá, {registro_pessoal['nome'].split()[0].title()}",
     badge=f"Login {registro_pessoal['login']}",
 )
