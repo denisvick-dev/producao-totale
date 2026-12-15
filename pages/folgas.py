@@ -56,14 +56,6 @@ st.markdown(
     textwrap.dedent(
         """
     <style>
-      .folgas-dev-banner {
-        display:flex; align-items:center; gap:11px; padding:11px 16px; margin:4px 0 18px;
-        border:1px solid #F4D7A5; border-left:4px solid #F37C04; border-radius:12px;
-        background:linear-gradient(105deg,#FFF9EF 0%,#FFFFFF 100%); color:#70410D;
-        font-size:13px; line-height:1.5; box-shadow:0 4px 14px rgba(112,65,13,.04);
-      }
-      .folgas-dev-icon { display:grid; place-items:center; flex:0 0 30px; width:30px; height:30px;
-        border-radius:9px; background:#FFF0D9; font-size:16px; }
       .folgas-period {
         display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap;
         margin:0 0 24px; padding:16px 19px; border:1px solid #DCE5ED; border-radius:14px;
@@ -144,13 +136,6 @@ render_hero_totale_1(
     icone="calendar_month",
     badge="Escala atualizada a partir da planilha operacional",
 )
-st.markdown(
-    "<div class='folgas-dev-banner'><span class='folgas-dev-icon'>🚧</span>"
-    "<span><b>Página em desenvolvimento</b> · Estamos aprimorando esta consulta. "
-    "Confira a escala e valide eventuais divergências com a liderança.</span></div>",
-    unsafe_allow_html=True,
-)
-
 with st.spinner("Carregando a escala de folgas…"):
     escala = carregar_escala()
 
