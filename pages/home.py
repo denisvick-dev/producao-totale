@@ -11,10 +11,13 @@ oficial de cada frente continua nas páginas específicas.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
 
+from utils._folgas import CODIGOS as CODIGOS_FOLGAS
+from utils._folgas import carregar_escala, proxima_folga
 from utils._home_data import (
     resumo_consultivo,
     resumo_indicadores,
@@ -101,11 +104,44 @@ render_hero_totale_1(
 # ====================================================
 # 3. CARREGAMENTO DAS PRÉVIAS
 # ====================================================
+folga_proxima: tuple[date, str] | None = None
+hoje_local = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 with st.spinner("Reunindo seu resumo..."):
     producao = resumo_producao(nome_logado, login_logado, user_logado, is_admin)
     consultivo = resumo_consultivo(nome_logado, login_logado, user_logado, is_admin)
     qualidade = resumo_indicadores(login_logado, user_logado)
+    if not is_admin and login_logado:
+        try:
+            escala_folgas = carregar_escala()
+            registro_folgas = next(
+                (
+                    registro
+                    for registro in (escala_folgas or {}).get("records", [])
+                    if str(registro.get("login", "")).strip().upper() == login_logado.upper()
+                ),
+                None,
+            )
+            if registro_folgas:
+                folga_proxima = proxima_folga(registro_folgas, hoje_local)
+        except Exception:
+            # Uma falha na fonte de escala não deve impedir a abertura da página inicial.
+            folga_proxima = None
 
+if folga_proxima:
+    data_folga, codigo_folga = folga_proxima
+    dias_ate_folga = (data_folga - hoje_local).days
+    dias_semana = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
+    if dias_ate_folga == 0:
+        quando = f"hoje ({data_folga.strftime('%d/%m/%Y')})"
+    elif dias_ate_folga == 1:
+        quando = f"amanhã ({data_folga.strftime('%d/%m/%Y')})"
+    else:
+        quando = f"{dias_semana[data_folga.weekday()]}, {data_folga.strftime('%d/%m/%Y')} · em {dias_ate_folga} dias"
+    descricao_folga = CODIGOS_FOLGAS.get(codigo_folga, "Folga")
+    render_insight(
+        f"**Próxima folga:** {quando} — {descricao_folga} ({codigo_folga}).",
+        tipo="ok",
+    )
 
 # ====================================================
 # 4. PREFERÊNCIAS DA SESSÃO E ALERTAS

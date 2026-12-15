@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import date
 
-from utils._folgas import FOLGAS, parse_rows
+from utils._folgas import FOLGAS, parse_rows, proxima_folga
 
 
 class TestParserEscalaFolgas(unittest.TestCase):
@@ -36,6 +36,23 @@ class TestParserEscalaFolgas(unittest.TestCase):
         escala = parse_rows(rows)
         self.assertEqual(len(escala["records"]), 1)
         self.assertEqual(escala["records"][0]["dias"][date(2026, 12, 16)], "FC")
+
+    def test_proxima_folga_inclui_hoje_e_considera_ff(self) -> None:
+        record = {
+            "dias": {
+                date(2026, 12, 15): "T",
+                date(2026, 12, 16): "FF",
+                date(2026, 12, 17): "F",
+            }
+        }
+        self.assertEqual(
+            proxima_folga(record, date(2026, 12, 16)),
+            (date(2026, 12, 16), "FF"),
+        )
+
+    def test_proxima_folga_sem_dias_futuros_retorna_none(self) -> None:
+        record = {"dias": {date(2026, 12, 15): "F", date(2026, 12, 16): "T"}}
+        self.assertIsNone(proxima_folga(record, date(2026, 12, 16)))
 
     def test_falha_com_mensagem_clara_sem_cabecalho(self) -> None:
         with self.assertRaisesRegex(ValueError, "cabeçalho"):

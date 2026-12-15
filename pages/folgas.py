@@ -13,7 +13,7 @@ import streamlit as st
 from utils._folgas import CODIGOS, FOLGAS, carregar_escala, normalizar
 
 st.set_page_config(
-    page_title="Folgas e Escala | TOTALE",
+    page_title="Nova Escala 5x2 | TOTALE",
     page_icon="🗓️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -139,7 +139,7 @@ st.markdown(
 )
 
 render_hero_totale_1(
-    titulo="Folgas e Escala",
+    titulo="Nova Escala 5x2",
     subtitulo="Consulte seus dias de descanso e acompanhe a escala do período.",
     icone="calendar_month",
     badge="Escala atualizada a partir da planilha operacional",

@@ -1416,7 +1416,7 @@ def render_sidebar_portal(
 # ====================================================
 PAGINAS_MENU: dict[str, str] = {
     "home": "🏠 Início",
-    "folgas": "🗓️ Folgas e Escala",
+    "folgas": "🗓️ Nova Escala 5x2",
     "producao": "📊 Produtividade",
     "consultivo": "🗣️ Consultivo",
     "indicadores": "⚡ Indicadores",

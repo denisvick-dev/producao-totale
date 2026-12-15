@@ -66,14 +66,18 @@ Alternativamente, preencha `INDICADORES_SPREADSHEET_ID` em
 `utils/_config.py`. A planilha pode ser lida por exportação pública ou, se
 estiver restrita, pela service account configurada em `gcp_service_account`.
 
-## Folgas e Escala
+## Nova Escala 5x2
 
-A página `pages/folgas.py` lê a primeira aba da planilha **Escala ABCDM**
-(`FOLGAS_SPREADSHEET_ID` em `utils/_config.py`, substituível pelo Secret
-`folgas_spreadsheet_id`). Cada técnico autenticado consulta somente sua escala,
-localizada pelo login; perfis administrativos também podem abrir o resumo da
-equipe por dia. A fonte é atualizada em cache a cada 10 minutos e pode ser
-exportada publicamente ou compartilhada com a service account `gcp_service_account`.
+A página `pages/folgas.py` aparece no menu como **Nova Escala 5x2** e lê a
+primeira aba da planilha **Escala ABCDM** (`FOLGAS_SPREADSHEET_ID` em
+`utils/_config.py`, substituível pelo Secret `folgas_spreadsheet_id`). Cada
+técnico autenticado consulta somente sua escala, localizada pelo login; perfis
+administrativos também podem abrir o resumo da equipe por dia. A fonte é
+atualizada em cache a cada 10 minutos e pode ser exportada publicamente ou
+compartilhada com a service account `gcp_service_account`.
+
+A página inicial do técnico também mostra um alerta pessoal com a próxima data
+de descanso (`F`, `FC` ou `FF`), filtrado pelo login autenticado.
 
 A legenda exibida é a da planilha: `T` trabalho, `F` folga, `FC` folga
 compensatória, `FF` feriado/descanso, `PD` plantão de domingo e `PF` plantão de
