@@ -10,6 +10,7 @@ oficial de cada frente continua nas páginas específicas.
 
 from __future__ import annotations
 
+import html
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
@@ -132,15 +133,40 @@ if folga_proxima:
     dias_ate_folga = (data_folga - hoje_local).days
     dias_semana = ["segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado", "domingo"]
     if dias_ate_folga == 0:
-        quando = f"hoje ({data_folga.strftime('%d/%m/%Y')})"
+        chamada_folga = "Sua folga é hoje!"
+        data_folga_texto = f"Hoje · {data_folga.strftime('%d/%m/%Y')}"
     elif dias_ate_folga == 1:
-        quando = f"amanhã ({data_folga.strftime('%d/%m/%Y')})"
+        chamada_folga = "Sua próxima folga é amanhã!"
+        data_folga_texto = f"Amanhã · {data_folga.strftime('%d/%m/%Y')}"
     else:
-        quando = f"{dias_semana[data_folga.weekday()]}, {data_folga.strftime('%d/%m/%Y')} · em {dias_ate_folga} dias"
+        chamada_folga = "Sua próxima folga está chegando"
+        data_folga_texto = (
+            f"{dias_semana[data_folga.weekday()].title()} · "
+            f"{data_folga.strftime('%d/%m/%Y')} · em {dias_ate_folga} dias"
+        )
     descricao_folga = CODIGOS_FOLGAS.get(codigo_folga, "Folga")
-    render_insight(
-        f"**Próxima folga:** {quando} — {descricao_folga} ({codigo_folga}).",
-        tipo="ok",
+    st.markdown(
+        f"<div role='status' style='display:flex;align-items:center;gap:18px;flex-wrap:wrap;"
+        f"background:linear-gradient(115deg,#0B263D 0%,#154C6A 100%);border:1px solid #1E5777;"
+        f"border-left:7px solid #F37C04;border-radius:16px;padding:20px 24px;margin:16px 0 8px;"
+        f"box-shadow:0 12px 28px rgba(1,40,105,.18);color:#FFFFFF;'>"
+        f"<div style='display:grid;place-items:center;width:54px;height:54px;flex:0 0 54px;"
+        f"border-radius:15px;background:#F37C04;font-size:27px;'>🗓️</div>"
+        f"<div style='flex:1;min-width:220px;'>"
+        f"<div style='color:#FFD7A6;font-size:11px;font-weight:900;letter-spacing:.13em;text-transform:uppercase;'>"
+        f"Alerta da escala · próxima folga</div>"
+        f"<div style='color:#FFFFFF;font-size:25px;font-weight:900;line-height:1.2;margin:4px 0 5px;'>"
+        f"{html.escape(chamada_folga)}</div>"
+        f"<div style='color:#E2EDF5;font-size:15px;font-weight:650;'>"
+        f"{html.escape(data_folga_texto)} · {html.escape(descricao_folga)}</div></div>"
+        f"<span style='padding:8px 13px;border-radius:10px;background:#FFFFFF;color:#0B3B5B;"
+        f"font-size:14px;font-weight:900;letter-spacing:.04em;'>{html.escape(codigo_folga)}</span></div>",
+        unsafe_allow_html=True,
+    )
+    st.page_link(
+        "pages/folgas.py",
+        label="Ver calendário da escala",
+        icon="🗓️",
     )
 
 # ====================================================
@@ -148,7 +174,11 @@ if folga_proxima:
 # ====================================================
 # Preferências valem para a sessão atual; não são armazenadas em base central.
 if "portal_favoritos" not in st.session_state:
-    st.session_state["portal_favoritos"] = ["Produtividade", "Indicadores"]
+    st.session_state["portal_favoritos"] = ["Produtividade", "Indicadores", "Nova Escala 5x2"]
+elif not st.session_state.get("portal_favoritos_escala_migrado", False):
+    if st.session_state["portal_favoritos"] == ["Produtividade", "Indicadores"]:
+        st.session_state["portal_favoritos"].append("Nova Escala 5x2")
+    st.session_state["portal_favoritos_escala_migrado"] = True
 if is_admin:
     with st.sidebar.expander("⚙️ Configurar alertas (sessão)", expanded=False):
         st.caption("Parâmetros temporários; serão redefinidos ao encerrar a sessão.")
@@ -377,7 +407,7 @@ if producao.get("ok"):
 # ====================================================
 st.divider()
 render_section_header("🚀", "Favoritos e acesso rápido")
-opcoes_atalho = ["Produtividade", "Consultivo", "Indicadores"] + (["Admin"] if is_admin else [])
+opcoes_atalho = ["Produtividade", "Consultivo", "Indicadores", "Nova Escala 5x2"] + (["Admin"] if is_admin else [])
 st.session_state["portal_favoritos"] = [
     item for item in st.session_state["portal_favoritos"] if item in opcoes_atalho
 ]
@@ -391,6 +421,7 @@ atalhos = {
     "Produtividade": ("📊 Produtividade · pontos, metas e O.S.", "pages/producao.py"),
     "Consultivo": ("🗣️ Consultivo · funil, mix e vendas", "pages/consultivo.py"),
     "Indicadores": ("⚡ Indicadores · seus seis KPIs", "pages/indicadores.py"),
+    "Nova Escala 5x2": ("🗓️ Nova Escala 5x2 · próxima folga e calendário", "pages/folgas.py"),
     "Admin": ("🛡️ Admin · equipe, ranking e gestão", "pages/admin.py"),
 }
 favoritos = st.session_state.get("portal_favoritos", [])

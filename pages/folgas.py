@@ -253,62 +253,9 @@ else:
     modo = "Minha escala"
 
 if modo == "Equipe inteira":
-    render_section_header("groups", "Resumo da equipe", badge=f"{len(records)} colaboradores")
-    data_inicial = next((d for d in datas if d >= hoje), datas[0])
-    data_selecionada = st.selectbox(
-        "Dia da escala",
-        datas,
-        index=datas.index(data_inicial),
-        format_func=lambda d: f"{fmt_date(d).title()} ({d.strftime('%d/%m/%Y')})",
-    )
-    linhas = []
-    for record in records:
-        code = record["dias"].get(data_selecionada, "—")
-        linhas.append({
-            "Colaborador": record["nome"],
-            "Login": record["login"],
-            "Escala": code,
-            "Situação": status_label(code),
-        })
-    equipe_df = pd.DataFrame(linhas)
-    folgando = int(equipe_df["Escala"].isin(FOLGAS).sum())
-    trabalhando = int(equipe_df["Escala"].eq("T").sum())
-    c1, c2, c3 = st.columns(3)
-    render_kpi(c1, "Na escala", str(len(equipe_df)), "Colaboradores no dia", tema="azul", colorida=True)
-    render_kpi(c2, "De folga", str(folgando), "F · FC · FF", tema="verde", colorida=True)
-    render_kpi(c3, "Trabalhando", str(trabalhando), "Código T", tema="laranja", colorida=True)
+    from utils._folgas_dashboard import render_admin_dashboard
 
-    st.markdown(
-        f"<div class='folgas-block-title'>Escala de {html.escape(fmt_date(data_selecionada).title())}</div>",
-        unsafe_allow_html=True,
-    )
-    with st.container(border=True):
-        busca = st.text_input("Filtrar colaborador", placeholder="Digite nome ou login…")
-        if busca.strip():
-            alvo = normalizar(busca)
-            equipe_df = equipe_df[
-                equipe_df["Colaborador"].map(normalizar).str.contains(alvo, regex=False)
-                | equipe_df["Login"].map(normalizar).str.contains(alvo, regex=False)
-            ]
-        filtro_status = st.multiselect(
-            "Filtrar situação",
-            options=sorted(equipe_df["Situação"].dropna().unique().tolist()),
-            default=[],
-        )
-        if filtro_status:
-            equipe_df = equipe_df[equipe_df["Situação"].isin(filtro_status)]
-        st.dataframe(
-            equipe_df.sort_values(["Situação", "Colaborador"], kind="stable"),
-            use_container_width=True,
-            hide_index=True,
-            height=min(680, max(180, 38 * (len(equipe_df) + 1))),
-        )
-    st.markdown(
-        "<div class='folgas-legend'><span><b>T</b> Trabalho</span><span><b>F</b> Folga</span>"
-        "<span><b>FC</b> Folga compensatória</span><span><b>FF</b> Feriado/descanso</span>"
-        "<span><b>PD/PF</b> Plantão</span></div>",
-        unsafe_allow_html=True,
-    )
+    render_admin_dashboard(records, datas)
     st.stop()
 
 # Usuários comuns recebem exclusivamente o registro vinculado ao login da sessão.
