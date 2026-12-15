@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import calendar as month_calendar
 import html
 import textwrap
-from datetime import date
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -80,40 +79,58 @@ st.markdown(
         font-size:16px; font-weight:850; letter-spacing:-.01em; }
       .folgas-block-title:before { content:''; height:20px; width:4px; border-radius:6px; background:#F37C04; }
       .folgas-calendar-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:26px 0 14px; }
-      .folgas-month-title { color:#012869; font-size:20px; font-weight:850; letter-spacing:-.02em; }
-      .folgas-month-caption { color:#64748B; font-size:12px; margin-top:3px; }
-      .folgas-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:8px; }
-      .folgas-weekday { padding:3px 2px 7px; color:#64748B; text-align:center; font-size:10px; font-weight:850; letter-spacing:.06em; text-transform:uppercase; }
-      .folgas-day { min-height:100px; padding:10px 9px; border:1px solid #E2E8F0; border-radius:12px; background:#FFFFFF; }
+      .folgas-month-title { color:#012869; font-size:25px; font-weight:900; letter-spacing:-.025em; }
+      .folgas-month-caption { color:#64748B; font-size:14px; margin-top:4px; }
+      .folgas-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px; }
+      .folgas-weekday { padding:4px 2px 8px; color:#51657B; text-align:center; font-size:13px; font-weight:900; letter-spacing:.07em; text-transform:uppercase; }
+      .folgas-day { min-height:126px; padding:13px 12px; border:1px solid #E2E8F0; border-radius:14px; background:#FFFFFF; }
       .folgas-day.blank { min-height:1px; padding:0; border:0; background:transparent; }
+      .folgas-day-month { color:#64748B; font-size:10px; font-weight:900; letter-spacing:.08em; text-transform:uppercase; }
       .folgas-day.muted { background:#F8FAFC; border-color:#EEF2F6; }
       .folgas-day.muted .folgas-day-num { color:#A7B3C1; }
       .folgas-day.muted .folgas-day-label { color:#B0BAC6; }
       .folgas-day.today { outline:2px solid #F37C04; outline-offset:1px; }
-      .folgas-day.work { background:linear-gradient(145deg,#F5F9FF,#FFFFFF); border-color:#D9E5F3; }
-      .folgas-day.off { background:linear-gradient(145deg,#EAF8F1,#FFFFFF); border-color:#B9E6D1; }
-      .folgas-day.comp { background:linear-gradient(145deg,#FFF4E7,#FFFFFF); border-color:#F8D8AE; }
-      .folgas-day.holiday { background:linear-gradient(145deg,#F3F0FF,#FFFFFF); border-color:#D8CEFA; }
-      .folgas-day.other { background:linear-gradient(145deg,#F8FAFC,#FFFFFF); border-color:#E2E8F0; }
-      .folgas-day-num { color:#012869; font-size:20px; line-height:1; font-weight:850; font-variant-numeric:tabular-nums; }
-      .folgas-day-code { display:inline-block; margin-top:9px; padding:3px 7px; border-radius:6px;
-        background:#E8EEF5; color:#37516F; font-size:10px; font-weight:900; }
-      .folgas-day.off .folgas-day-code { background:#D5F1E2; color:#0F6B4A; }
-      .folgas-day.comp .folgas-day-code { background:#FFE9CC; color:#92520C; }
-      .folgas-day.holiday .folgas-day-code { background:#E8E0FF; color:#59409B; }
-      .folgas-day-label { margin-top:5px; color:#64748B; font-size:10px; line-height:1.25; }
+      .folgas-day.work { background:linear-gradient(145deg,#E5E7EB,#F8FAFC); border-color:#BFC7D1; }
+      .folgas-day.off { background:linear-gradient(145deg,#11613D,#16804F); border-color:#0D5635; }
+      .folgas-day.comp { background:linear-gradient(145deg,#FFF0D9,#FFE2B8); border-color:#F2C781; }
+      .folgas-day.holiday { background:linear-gradient(145deg,#DCFCE7,#BBF7D0); border-color:#86EFAC; }
+      .folgas-day.plantao { background:linear-gradient(145deg,#FEF3C7,#FDE68A); border-color:#FBBF24; }
+      .folgas-day.other { background:linear-gradient(145deg,#EDE9FE,#F5F3FF); border-color:#C4B5FD; }
+      .folgas-day-num { color:#012869; font-size:27px; line-height:1; font-weight:900; font-variant-numeric:tabular-nums; }
+      .folgas-day-code { display:inline-block; margin-top:11px; padding:4px 9px; border-radius:7px;
+        background:#D1D9E2; color:#334155; font-size:13px; font-weight:950; }
+      .folgas-day.work .folgas-day-code { background:#CBD5E1; color:#334155; }
+      .folgas-day.off .folgas-day-num, .folgas-day.off .folgas-day-label { color:#FFFFFF; }
+      .folgas-day.off .folgas-day-month { color:#D1FAE5; }
+      .folgas-day.off .folgas-day-code { background:#D1FAE5; color:#0D5635; }
+      .folgas-day.comp .folgas-day-code { background:#FFE0AD; color:#854D0E; }
+      .folgas-day.holiday .folgas-day-code { background:#BBF7D0; color:#166534; }
+      .folgas-day.plantao .folgas-day-num, .folgas-day.plantao .folgas-day-label { color:#78350F; }
+      .folgas-day.plantao .folgas-day-code { background:#FDE68A; color:#78350F; }
+      .folgas-day.other .folgas-day-code { background:#DDD6FE; color:#5B21B6; }
+      .folgas-day-label { margin-top:7px; color:#40566F; font-size:12px; line-height:1.3; font-weight:650; }
+      .folgas-day.holiday .folgas-day-num, .folgas-day.holiday .folgas-day-label { color:#14532D; }
+      .folgas-day.work .folgas-day-num, .folgas-day.work .folgas-day-label { color:#475569; }
       .folgas-legend { display:flex; flex-wrap:wrap; gap:8px; margin:13px 0 3px; }
-      .folgas-legend span { padding:6px 10px; border:1px solid #E2E8F0; border-radius:8px;
-        background:#FFFFFF; color:#475569; font-size:11px; }
+      .folgas-legend span { padding:7px 11px; border:1px solid #E2E8F0; border-radius:9px;
+        background:#FFFFFF; color:#475569; font-size:12px; font-weight:650; }
       .folgas-legend b { color:#012869; margin-right:4px; }
+      .folgas-legend .legend-t { background:#E5E7EB; border-color:#BFC7D1; color:#334155; }
+      .folgas-legend .legend-f { background:#11613D; border-color:#0D5635; color:#FFFFFF; }
+      .folgas-legend .legend-f b { color:#FFFFFF; }
+      .folgas-legend .legend-ff { background:#DCFCE7; border-color:#86EFAC; color:#14532D; }
+      .folgas-legend .legend-ff b { color:#14532D; }
+      .folgas-legend .legend-plantao { background:#FEF3C7; border-color:#FBBF24; color:#78350F; }
+      .folgas-legend .legend-plantao b { color:#78350F; }
       @media(max-width:700px) {
         .folgas-period { padding:14px; }
         .folgas-period-date { font-size:17px; }
         .folgas-calendar { gap:4px; }
-        .folgas-day { min-height:70px; padding:7px 4px; border-radius:9px; }
-        .folgas-day-num { font-size:16px; }
-        .folgas-day-code { margin-top:7px; padding:2px 5px; }
-        .folgas-day-label { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:8px; }
+        .folgas-day { min-height:90px; padding:8px 5px; border-radius:10px; }
+        .folgas-day-month { font-size:8px; }
+        .folgas-day-num { font-size:21px; }
+        .folgas-day-code { margin-top:8px; padding:3px 6px; font-size:11px; }
+        .folgas-day-label { overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; font-size:9px; }
       }
     </style>
         """
@@ -150,10 +167,21 @@ if not escala:
 
 records = escala["records"]
 datas = escala["dates"]
+data_inicio_calendario = datas[0]
+data_limite_jan1 = date(data_inicio_calendario.year + 1, 1, 1)
+data_fim_calendario = (
+    data_limite_jan1
+    if data_inicio_calendario.month == 12 and data_limite_jan1 in datas
+    else datas[-1]
+)
+datas_calendario = [
+    data_inicio_calendario + timedelta(days=offset)
+    for offset in range((data_fim_calendario - data_inicio_calendario).days + 1)
+]
 periodo = f"{datas[0].strftime('%d/%m/%Y')} a {datas[-1].strftime('%d/%m/%Y')}"
 hoje = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 st.markdown(
-    f"<div class='folgas-period'><div><div class='folgas-period-label'>Período da escala</div>"
+    f"<div class='folgas-period'><div><div class='folgas-period-label'>Período completo na planilha</div>"
     f"<div class='folgas-period-date'>{html.escape(periodo)}</div></div><div class='folgas-period-meta'>"
     f"<span class='folgas-pill'><strong>{len(records)}</strong> colaboradores</span>"
     "<span class='folgas-pill'>⟳ Atualização automática · 10 min</span></div></div>",
@@ -171,11 +199,6 @@ def fmt_date(value: date) -> str:
     return f"{dias[value.weekday()]}, {value.day} de {meses[value.month - 1]}"
 
 
-def nome_mes(year: int, month: int) -> str:
-    meses = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-    return f"{meses[month - 1].title()} {year}"
-
-
 def schedule_frame(record: dict) -> pd.DataFrame:
     linhas = []
     for work_date in sorted(record["dias"]):
@@ -190,31 +213,36 @@ def schedule_frame(record: dict) -> pd.DataFrame:
     return pd.DataFrame(linhas)
 
 
-def render_calendar(record: dict, year: int, month: int) -> None:
-    """Renderiza um mês completo em grade de calendário, iniciando na segunda."""
+def render_calendar(record: dict, display_dates: list[date]) -> None:
+    """Renderiza o intervalo selecionado em uma grade semanal (segunda–domingo)."""
     dias_semana = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+    meses_curto = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
     html_parts = ["<div class='folgas-calendar'>"]
     html_parts.extend(f"<div class='folgas-weekday'>{dia}</div>" for dia in dias_semana)
 
-    primeiro_dia_semana, total_dias = month_calendar.monthrange(year, month)
-    html_parts.extend("<div class='folgas-day blank'></div>" for _ in range(primeiro_dia_semana))
-    for numero_dia in range(1, total_dias + 1):
-        work_date = date(year, month, numero_dia)
+    if display_dates:
+        html_parts.extend("<div class='folgas-day blank'></div>" for _ in range(display_dates[0].weekday()))
+    mes_anterior = None
+    for work_date in display_dates:
         code_value = record["dias"].get(work_date)
         code = str(code_value or "").upper()
         css_class = {
             "T": "work", "F": "off", "FC": "comp", "FF": "holiday",
-            "PD": "other", "PF": "other",
+            "PD": "plantao", "PF": "plantao",
         }.get(code, "muted" if not code else "other")
         if work_date == hoje:
             css_class += " today"
         label = html.escape(status_label(code)) if code else "Sem escala"
         badge = f"<span class='folgas-day-code'>{html.escape(code)}</span>" if code else ""
+        month_marker = ""
+        if work_date.month != mes_anterior:
+            month_marker = f"<div class='folgas-day-month'>{meses_curto[work_date.month - 1]} {work_date.year}</div>"
         html_parts.append(
             f"<div class='folgas-day {css_class}' title='{html.escape(fmt_date(work_date))} · {label}'>"
-            f"<div class='folgas-day-num'>{numero_dia:02d}</div>{badge}"
+            f"{month_marker}<div class='folgas-day-num'>{work_date.day:02d}</div>{badge}"
             f"<div class='folgas-day-label'>{label}</div></div>"
         )
+        mes_anterior = work_date.month
     while (len(html_parts) - 1) % 7:
         html_parts.append("<div class='folgas-day blank'></div>")
     html_parts.append("</div>")
@@ -302,6 +330,7 @@ if registro_pessoal is None:
     st.stop()
 
 agenda = schedule_frame(registro_pessoal)
+agenda = agenda[agenda["Data"].isin(datas_calendario)].copy()
 folgas = agenda[agenda["Escala"].isin(FOLGAS)].copy()
 proximas = folgas[folgas["Data"] >= hoje].copy()
 domingos = int(folgas[folgas["Data"].map(lambda d: d.weekday() == 6)].shape[0])
@@ -316,38 +345,29 @@ render_kpi(k1, "Folgas no período", str(len(folgas)), "F · FC · FF", tema="az
 render_kpi(k2, "Próximas folgas", str(len(proximas)), "A partir de hoje", tema="verde", colorida=True)
 render_kpi(k3, "Domingos de folga", str(domingos), "No período da escala", tema="laranja", colorida=True)
 
-st.markdown("<div class='folgas-block-title'>Calendário da escala</div>", unsafe_allow_html=True)
-meses_disponiveis = sorted({(data.year, data.month) for data in datas})
-mes_atual = (hoje.year, hoje.month)
-indice_mes = next(
-    (i for i, item in enumerate(meses_disponiveis) if item >= mes_atual),
-    len(meses_disponiveis) - 1,
-)
-if len(meses_disponiveis) > 1:
-    mes_escolhido = st.selectbox(
-        "Mês",
-        meses_disponiveis,
-        index=indice_mes,
-        format_func=lambda item: nome_mes(*item),
-        label_visibility="collapsed",
-    )
-else:
-    mes_escolhido = meses_disponiveis[0]
+meses_nomes = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+rotulo_inicio = f"{data_inicio_calendario.day} de {meses_nomes[data_inicio_calendario.month - 1]} de {data_inicio_calendario.year}"
+rotulo_fim_dia = "1º" if data_fim_calendario.day == 1 else str(data_fim_calendario.day)
+rotulo_fim = f"{rotulo_fim_dia} de {meses_nomes[data_fim_calendario.month - 1]} de {data_fim_calendario.year}"
 
-ano_escolhido, numero_mes = mes_escolhido
-dias_cobertos = sum(1 for data in datas if (data.year, data.month) == mes_escolhido)
 st.markdown(
-    f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
-    f"{html.escape(nome_mes(ano_escolhido, numero_mes))}</div>"
-    f"<div class='folgas-month-caption'>{dias_cobertos} dias com escala neste mês · semana de segunda a domingo</div></div></div>",
+    "<div class='folgas-block-title'>Calendário da escala</div>",
     unsafe_allow_html=True,
 )
-render_calendar(registro_pessoal, ano_escolhido, numero_mes)
 st.markdown(
-    "<div class='folgas-legend'><span><b>T</b> Trabalho</span><span><b>F</b> Folga</span>"
-    "<span><b>FC</b> Folga compensatória</span><span><b>FF</b> Feriado/descanso</span>"
-    "<span><b>PD/PF</b> Plantão</span><span><b>Outros</b> Atestado, férias ou afastamento</span>"
-    "<span><b>Cinza</b> Fora da cobertura da escala</span></div>",
+    f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
+    f"{html.escape(rotulo_inicio)} a {html.escape(rotulo_fim)}</div>"
+    f"<div class='folgas-month-caption'>{len(datas_calendario)} dias de escala · semana de segunda a domingo</div></div></div>",
+    unsafe_allow_html=True,
+)
+render_calendar(registro_pessoal, datas_calendario)
+st.markdown(
+    "<div class='folgas-legend'><span class='legend-t'><b>T</b> Trabalho</span>"
+    "<span class='legend-f'><b>F</b> Folga</span>"
+    "<span><b>FC</b> Folga compensatória</span>"
+    "<span class='legend-ff'><b>FF</b> Feriado/descanso</span>"
+    "<span class='legend-plantao'><b>PD/PF</b> Plantão</span>"
+    "<span><b>Outros</b> Atestado, férias ou afastamento</span></div>",
     unsafe_allow_html=True,
 )
 
