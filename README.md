@@ -80,10 +80,10 @@ denominador. As horas previstas são uma estimativa de 8h24 por dia `T/PD/PF`.
 A fonte é atualizada em cache a cada 10 minutos e pode ser exportada
 publicamente ou compartilhada com a service account `gcp_service_account`.
 
-A página inicial do técnico também mostra um alerta destacado com a próxima
-data de descanso (`F`, `FC` ou `FF`), filtrado pelo login autenticado, e inclui
-**Nova Escala 5x2** entre os atalhos disponíveis (selecionado por padrão para
-novas sessões).
+A página inicial do técnico também mostra, somente no dia anterior a um
+descanso (`F`, `FC` ou `FF`), um alerta destacado filtrado pelo login
+autenticado. **Nova Escala 5x2** também está entre os atalhos disponíveis e é
+selecionado por padrão para novas sessões.
 
 A legenda exibida é a da planilha: `T` trabalho, `F` folga, `FC` folga
 compensatória, `FF` feriado/descanso, `PD` plantão de domingo e `PF` plantão de
