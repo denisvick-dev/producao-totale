@@ -15,6 +15,7 @@ from utils._folgas import (
     FOLGAS,
     buscar_registro_pessoal,
     carregar_escala,
+    normalizar,
 )
 
 st.set_page_config(
