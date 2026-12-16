@@ -38,7 +38,15 @@ def _normalizar_colunas_usuarios(df: pd.DataFrame) -> pd.DataFrame:
         login_toa = pd.Series("", index=usuarios.index, dtype=object)
 
     usuarios["Login TOA"] = login_toa
-    if "Login RE" not in usuarios.columns:
+    if "Login RE" in usuarios.columns:
+        login_re = usuarios["Login RE"].astype(object).copy()
+        if "RE" in usuarios.columns:
+            mascara_vazia = login_re.map(normalizar_identificador_usuario).eq("")
+            login_re.loc[mascara_vazia] = usuarios.loc[mascara_vazia, "RE"]
+        usuarios["Login RE"] = login_re
+    elif "RE" in usuarios.columns:
+        usuarios["Login RE"] = usuarios["RE"]
+    else:
         usuarios["Login RE"] = ""
     for coluna in HEADERS_USERS:
         if coluna not in usuarios.columns:
