@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pandas as pd
 
 from utils._auth import AuthManager
 from utils._config import HEADERS_USERS
-from utils._database import _normalizar_colunas_usuarios
+from utils._database import GoogleSheetsDB, _normalizar_colunas_usuarios
 
 
 class FakeUserDatabase:
@@ -57,6 +57,17 @@ class TestLoginIdentifiers(unittest.TestCase):
         normalizado = _normalizar_colunas_usuarios(legado_com_coluna_nova)
         self.assertEqual(normalizado.loc[0, "Login TOA"], "Z123456")
         self.assertEqual(normalizado.loc[0, "Login RE"], "")
+
+    def test_uses_gspread_ignore_all_as_a_list(self) -> None:
+        worksheet = Mock()
+        worksheet.get_all_records.return_value = [{"RE": "6588"}]
+        database = GoogleSheetsDB.__new__(GoogleSheetsDB)
+        database._get_worksheet = Mock(return_value=worksheet)
+
+        records = database._ler_usuarios()
+
+        worksheet.get_all_records.assert_called_once_with(numericise_ignore=["all"])
+        self.assertEqual(records.loc[0, "RE"], "6588")
 
     def _validate(self, identifier: str) -> tuple[bool, str, object]:
         with patch("utils._auth.get_db", return_value=self.db):
