@@ -1,0 +1,92 @@
+"""Tests for sign-in identifiers in the portal user schema."""
+
+from __future__ import annotations
+
+import unittest
+from unittest.mock import patch
+
+import pandas as pd
+
+from utils._auth import AuthManager
+from utils._config import HEADERS_USERS
+from utils._database import _normalizar_colunas_usuarios
+
+
+class FakeUserDatabase:
+    def __init__(self, users: pd.DataFrame) -> None:
+        self.users = users
+
+    def get_users_dataframe(self) -> pd.DataFrame:
+        return self.users
+
+
+class TestLoginIdentifiers(unittest.TestCase):
+    def setUp(self) -> None:
+        self.users = pd.DataFrame(
+            [
+                {
+                    "Técnico": "AIRON HENRIQUE FERREIRA MINA",
+                    "Login TOA": "Z652293",
+                    "Login RE": 8427.0,
+                    "User": "AIRON.HENRIQUE",
+                    "Pass": "teste123",
+                    "Perfil": "TÉCNICO",
+                }
+            ]
+        )
+        self.db = FakeUserDatabase(self.users)
+
+    def test_migrates_legacy_login_to_toa_without_treating_it_as_re(self) -> None:
+        legacy = pd.DataFrame(
+            [
+                {
+                    "Técnico": "Pessoa de Teste",
+                    "Login": "Z123456",
+                    "User": "PESSOA.TESTE",
+                    "Pass": "hash",
+                    "Perfil": "TÉCNICO",
+                }
+            ]
+        )
+        normalizado = _normalizar_colunas_usuarios(legacy)
+        self.assertEqual(list(normalizado.columns), HEADERS_USERS)
+        self.assertEqual(normalizado.loc[0, "Login TOA"], "Z123456")
+        self.assertEqual(normalizado.loc[0, "Login RE"], "")
+
+        legado_com_coluna_nova = legacy.assign(**{"Login TOA": ""})
+        normalizado = _normalizar_colunas_usuarios(legado_com_coluna_nova)
+        self.assertEqual(normalizado.loc[0, "Login TOA"], "Z123456")
+        self.assertEqual(normalizado.loc[0, "Login RE"], "")
+
+    def _validate(self, identifier: str) -> tuple[bool, str, object]:
+        with patch("utils._auth.get_db", return_value=self.db):
+            return AuthManager()._validar_credenciais(identifier, "teste123")
+
+    def test_accepts_login_re_even_if_sheet_numericises_it_as_float(self) -> None:
+        sucesso, _, linha = self._validate("8427")
+        self.assertTrue(sucesso)
+        self.assertEqual(linha["User"], "AIRON.HENRIQUE")
+
+    def test_accepts_user(self) -> None:
+        sucesso, _, linha = self._validate("airon.henrique")
+        self.assertTrue(sucesso)
+        self.assertEqual(linha["Login RE"], 8427.0)
+
+    def test_rejects_login_toa_as_sign_in_identifier(self) -> None:
+        sucesso, mensagem, linha = self._validate("Z652293")
+        self.assertFalse(sucesso)
+        self.assertEqual(mensagem, "Usuário ou senha incorretos.")
+        self.assertIsNone(linha)
+
+    def test_keeps_toa_and_re_separate_in_the_session(self) -> None:
+        session: dict[str, object] = {}
+        with patch("utils._auth.st.session_state", session):
+            AuthManager._abrir_sessao(self.users.iloc[0])
+
+        info = session["user_info"]
+        self.assertEqual(info["login"], "Z652293")
+        self.assertEqual(info["login_re"], "8427")
+
+
+if __name__ == "__main__":
+    unittest.main()

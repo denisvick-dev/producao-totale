@@ -17,7 +17,37 @@ from ._config import (
     USERS_SPREADSHEET_ID,
     WORKSHEET_NAME,
     get_credentials_dict,
+    normalizar_identificador_usuario,
 )
+
+
+def _normalizar_colunas_usuarios(df: pd.DataFrame) -> pd.DataFrame:
+    """Adapta registros antigos ao esquema atual sem confundir TOA com RE."""
+    usuarios = df.copy()
+    login_legado = usuarios["Login"] if "Login" in usuarios.columns else None
+
+    if "Login TOA" in usuarios.columns:
+        login_toa = usuarios["Login TOA"].astype(object).copy()
+        if login_legado is not None:
+            mascara_vazia = login_toa.map(normalizar_identificador_usuario).eq("")
+            login_toa.loc[mascara_vazia] = login_legado.loc[mascara_vazia]
+    elif login_legado is not None:
+        login_toa = login_legado.copy()
+    else:
+        login_toa = pd.Series("", index=usuarios.index, dtype=object)
+
+    usuarios["Login TOA"] = login_toa
+    if "Login RE" not in usuarios.columns:
+        usuarios["Login RE"] = ""
+    for coluna in HEADERS_USERS:
+        if coluna not in usuarios.columns:
+            usuarios[coluna] = ""
+    for coluna in ("Login TOA", "Login RE", "User"):
+        usuarios[coluna] = usuarios[coluna].map(normalizar_identificador_usuario)
+
+    # Apaga a coluna legada após copiar seu valor para TOA e retorna um esquema
+    # estável, assim salvamentos de senha não reintroduzem o cabeçalho antigo.
+    return usuarios.reindex(columns=HEADERS_USERS, fill_value="")
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -73,7 +103,8 @@ class GoogleSheetsDB:
 
     def _ler_usuarios(self) -> pd.DataFrame:
         ws = self._get_worksheet(USERS_SPREADSHEET_ID)
-        records = ws.get_all_records()
+        # Mantém identificadores numéricos (principalmente Login RE) como texto.
+        records = ws.get_all_records(numericise_ignore="all")
         return (
             pd.DataFrame(records)
             if records
@@ -81,9 +112,9 @@ class GoogleSheetsDB:
         )
 
     def get_users_dataframe(self) -> pd.DataFrame:
-        """Base de usuários (Geralmente é Sheets nativo)."""
+        """Base de usuários (geralmente é uma planilha Google Sheets nativa)."""
         try:
-            return _carregar_usuarios_cacheados(self)
+            return _normalizar_colunas_usuarios(_carregar_usuarios_cacheados(self))
         except Exception as e:
             st.error(f"Erro na base de usuários: {e}")
             return pd.DataFrame(columns=HEADERS_USERS)
@@ -103,28 +134,29 @@ class GoogleSheetsDB:
             )
 
             ws.clear()
-            ws.update(range_name="A1", values=rows, raw=False)
+            ws.update(range_name="A1", values=rows, raw=True)
             _carregar_usuarios_cacheados.clear()
             return True
         except Exception as e:
             st.error(f"Erro ao salvar base de usuários: {e}")
             return False
 
-    def update_user_password(self, login_real: str, novo_hash_bcrypt: str) -> bool:
-        """
-        Atualiza o campo 'Pass' do usuário na tabela do banco de dados.
-        Retorna True se salvou corretamente.
-        """
+    def update_user_password(self, identifier: str, novo_hash_bcrypt: str) -> bool:
+        """Atualiza a senha pela chave Login RE ou User."""
         try:
-            # EXEMPLO SE VOCÊ USA GOOGLE SHEETS:
             df = self.get_users_dataframe()
-            df.loc[df["Login"] == login_real, "Pass"] = novo_hash_bcrypt
-            return self.save_users_dataframe(df)
-
-            # EXEMPLO SE VOCÊ USA SUPABASE CLIENT:
-            # response = self.supabase.table("sua_tabela").update({"Pass": novo_hash_bcrypt}).eq("Login", login_real).execute()
-            # return len(response.data) > 0
-
+            ident = normalizar_identificador_usuario(identifier)
+            if not ident:
+                return False
+            for coluna in ("Login RE", "User"):
+                if coluna not in df.columns:
+                    continue
+                mascara = df[coluna].fillna("").astype(str).str.strip().str.upper() == ident
+                if bool(mascara.any()):
+                    indice = df.index[mascara][0]
+                    df.loc[indice, "Pass"] = novo_hash_bcrypt
+                    return self.save_users_dataframe(df)
+            return False
         except Exception as e:
             print(f"Erro no banco: {e}")
             return False
@@ -134,16 +166,18 @@ class GoogleSheetsDB:
         if df.empty:
             return None
 
-        ident = identifier.strip().lower()
-        candidatos = [
-            coluna
-            for coluna in ("Login", "User")
-            if coluna in df.columns
-        ]
-        for coluna in candidatos:
-            mascara = df[coluna].astype(str).str.strip().str.lower() == ident
+        ident = normalizar_identificador_usuario(identifier)
+        if not ident:
+            return None
+        for coluna in ("Login RE", "User"):
+            if coluna not in df.columns:
+                continue
+            mascara = df[coluna].fillna("").astype(str).str.strip().str.upper() == ident
             if bool(mascara.any()):
-                return {str(key): value for key, value in df.loc[mascara].iloc[0].to_dict().items()}
+                return {
+                    str(key): value
+                    for key, value in df.loc[mascara].iloc[0].to_dict().items()
+                }
         return None
 
     # ========================================================

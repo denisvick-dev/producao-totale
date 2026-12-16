@@ -1370,7 +1370,7 @@ def render_sidebar_portal(
                     </p>
                     {perfil_html}
                     <div style="font-size:12px;color:{cor_texto};margin-bottom:6px;">
-                        Login: <span style="background:{fundo_chip};border:1px solid {borda_chip};
+                        Login TOA: <span style="background:{fundo_chip};border:1px solid {borda_chip};
                         color:{cor_chip};padding:2px 8px;border-radius:4px;
                         font-family:'IBM Plex Mono',monospace;font-weight:600;">
                             {html.escape(login or '—')}</span>

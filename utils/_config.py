@@ -21,7 +21,26 @@ INDICADORES_SPREADSHEET_ID: str = "1k6NrvdZzdSV_sGOQkMKIssEhh7p7wyO0"
 
 WORKSHEET_NAME: int = 0  # Primeira aba de cada planilha
 
-HEADERS_USERS = ["Técnico", "Login", "User", "Pass", "Perfil"]
+HEADERS_USERS = [
+    "Técnico",
+    "Login TOA",
+    "Login RE",
+    "User",
+    "Pass",
+    "Perfil",
+]
+
+
+def normalizar_identificador_usuario(valor: Any) -> str:
+    """Normaliza User/RE numérico para comparação sem perder zeros textuais."""
+    if valor is None:
+        return ""
+    texto = str(valor).strip().upper()
+    if texto in {"", "-", "NAN", "NONE", "NULL", "<NA>"}:
+        return ""
+    if texto.endswith(".0") and texto[:-2].isdigit():
+        texto = texto[:-2]
+    return texto
 
 
 def get_credentials_dict() -> dict[str, Any] | None:

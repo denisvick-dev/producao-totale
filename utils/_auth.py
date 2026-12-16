@@ -13,10 +13,34 @@ from typing import Any
 import bcrypt
 import streamlit as st
 
+from utils._config import normalizar_identificador_usuario
 from utils._database import get_db
 
 logger = logging.getLogger(__name__)
 FIRST_LOGIN_PREFIX = "FIRST_LOGIN:"
+
+
+def _mascara_por_login_re_ou_user(df_users: Any, identifier: str) -> Any:
+    """Compara apenas Login RE e User; Login TOA não é credencial de acesso."""
+    mascara = None
+    for coluna in ("Login RE", "User"):
+        if coluna not in df_users.columns:
+            continue
+        encontrada = (
+            df_users[coluna].map(normalizar_identificador_usuario) == identifier
+        )
+        mascara = encontrada if mascara is None else mascara | encontrada
+    return mascara
+
+
+def _texto_campo(row: Any, *colunas: str) -> str:
+    """Retorna o primeiro valor preenchido, tratando vazios e marcadores comuns."""
+    for coluna in colunas:
+        valor = row.get(coluna, "")
+        texto = "" if valor is None else str(valor).strip()
+        if texto.upper() not in {"", "NAN", "NONE", "NULL", "<NA>", "-"}:
+            return texto
+    return ""
 
 
 class AuthManager:
@@ -38,7 +62,7 @@ class AuthManager:
         Em caso de sucesso, abre a sessão do portal.
 
         Parâmetros:
-            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: Z569935)
+            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: 7959)
             password: Senha em texto plano informada no formulário
 
         Retorna:
@@ -67,14 +91,14 @@ class AuthManager:
             if df_users is None or df_users.empty:
                 return False, "Não foi possível carregar a base de colaboradores.", None
 
-            # Normalização de busca (insensível a maiúsculas/minúsculas e espaços)
-            identifier_clean = str(identifier).strip().upper()
+            # Normalização ignora caixa/espaços e decimais artificiais do RE.
+            identifier_clean = normalizar_identificador_usuario(identifier)
+            if not identifier_clean:
+                return False, "Informe seu User ou Login RE.", None
 
-            user_mask = (
-                df_users["Login"].astype(str).str.strip().str.upper() == identifier_clean
-            ) | (
-                df_users["User"].astype(str).str.strip().str.upper() == identifier_clean
-            )
+            user_mask = _mascara_por_login_re_ou_user(df_users, identifier_clean)
+            if user_mask is None:
+                return False, "A base não possui Login RE ou User cadastrado.", None
 
             matched_user = df_users[user_mask]
 
@@ -125,8 +149,9 @@ class AuthManager:
         nome_tecnico = str(
             row.get("Técnico", row.get("TECNICO", row.get("Nome", "")))
         ).strip()
-        login_codigo = str(row.get("Login", "")).strip()
-        user_nome = str(row.get("User", "")).strip()
+        login_toa = _texto_campo(row, "Login TOA", "Login")
+        login_re = normalizar_identificador_usuario(_texto_campo(row, "Login RE"))
+        user_nome = _texto_campo(row, "User")
 
         perfil_usuario = ""
         for coluna, valor in row.items():
@@ -146,7 +171,7 @@ class AuthManager:
                 "COORDENADOR",
             }
             or "ADMIN" in user_nome.upper()
-            or login_codigo.upper().startswith("ADM")
+            or login_toa.upper().startswith("ADM")
         )
 
         # Enquanto a troca obrigatória não for concluída, páginas protegidas
@@ -156,24 +181,26 @@ class AuthManager:
         st.session_state["auth_view"] = "trocar_senha" if exigir_troca else "login"
         st.session_state["is_admin"] = is_admin
         st.session_state["user_info"] = {
-            "tecnico": nome_tecnico,   # coluna Técnico
-            "login": login_codigo,     # Login RE (coluna Login; código Z...)
-            "user": user_nome,         # coluna User (NOME.SOBRENOME)
+            "tecnico": nome_tecnico,  # coluna Técnico
+            "login": login_toa,      # Login TOA usado nas bases operacionais
+            "login_re": login_re,    # Login RE numérico aceito na autenticação
+            "user": user_nome,       # coluna User (NOME.SOBRENOME)
             "perfil": perfil_usuario,
         }
-        # espelho legado (opcional, ajuda páginas antigas)
+        # Espelhos legados para páginas que leem os valores diretamente.
         st.session_state["tecnico"] = nome_tecnico
-        st.session_state["login_code"] = login_codigo
+        st.session_state["login_code"] = login_toa
+        st.session_state["login_re_code"] = login_re
         st.session_state["user_code"] = user_nome
 
-        logger.info("Usuário %s (%s) logado com sucesso.", user_nome, login_codigo)
+        logger.info("Usuário %s (RE %s) logado com sucesso.", user_nome, login_re)
 
     def update_password(self, identifier: str, nova_senha: str) -> tuple[bool, str]:
         """
         Gera o Hash Bcrypt da nova senha e atualiza o cadastro no banco/planilha.
 
         Parâmetros:
-            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: Z569935)
+            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: 7959)
             nova_senha: Nova senha em texto plano (mínimo 6 caracteres)
 
         Retorna:
@@ -192,13 +219,13 @@ class AuthManager:
             if df_users is None or df_users.empty:
                 return False, "Base de colaboradores indisponível."
 
-            identifier_clean = str(identifier).strip().upper()
+            identifier_clean = normalizar_identificador_usuario(identifier)
+            if not identifier_clean:
+                return False, "Informe seu User ou Login RE."
 
-            user_mask = (
-                df_users["Login"].astype(str).str.strip().str.upper() == identifier_clean
-            ) | (
-                df_users["User"].astype(str).str.strip().str.upper() == identifier_clean
-            )
+            user_mask = _mascara_por_login_re_ou_user(df_users, identifier_clean)
+            if user_mask is None:
+                return False, "A base não possui Login RE ou User cadastrado."
 
             matched_user = df_users[user_mask]
 
@@ -210,14 +237,17 @@ class AuthManager:
             salt = bcrypt.gensalt(rounds=12)
             hash_bcrypt = bcrypt.hashpw(bytes_senha, salt).decode("utf-8")
 
-            # 2. Obtém a chave 'Login' exata da linha encontrada
-            login_real = str(matched_user.iloc[0]["Login"]).strip()
+            # 2. Usa Login RE como chave; se estiver vazio, atualiza pelo User.
+            linha = matched_user.iloc[0]
+            identificador_real = normalizar_identificador_usuario(
+                _texto_campo(linha, "Login RE", "User")
+            )
 
             # 3. Atualiza no banco de dados / planilha
-            sucesso = db.update_user_password(login_real, hash_bcrypt)
+            sucesso = db.update_user_password(identificador_real, hash_bcrypt)
 
             if sucesso:
-                logger.info("Senha do usuário %s atualizada com sucesso.", login_real)
+                logger.info("Senha do usuário %s atualizada com sucesso.", identificador_real)
                 return True, "Senha alterada com sucesso! Você já pode realizar o login."
 
             return False, "Falha ao gravar a nova senha na base de dados."
