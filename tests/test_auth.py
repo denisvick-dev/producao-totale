@@ -58,6 +58,33 @@ class TestLoginIdentifiers(unittest.TestCase):
         self.assertEqual(normalizado.loc[0, "Login TOA"], "Z123456")
         self.assertEqual(normalizado.loc[0, "Login RE"], "")
 
+    def test_accepts_re_from_the_sheet_column_named_re(self) -> None:
+        users_from_sheet = _normalizar_colunas_usuarios(
+            pd.DataFrame(
+                [
+                    {
+                        "RE": 8060,
+                        "User": "PESSOA.TESTE",
+                        "Pass": "teste123",
+                        "Perfil": "TÉCNICO",
+                    }
+                ]
+            )
+        )
+        with patch(
+            "utils._auth.get_db", return_value=FakeUserDatabase(users_from_sheet)
+        ):
+            sucesso_re, _, linha = AuthManager()._validar_credenciais(
+                "8060", "teste123"
+            )
+            sucesso_user, _, _ = AuthManager()._validar_credenciais(
+                "PESSOA.TESTE", "teste123"
+            )
+
+        self.assertTrue(sucesso_re)
+        self.assertTrue(sucesso_user)
+        self.assertEqual(linha["Login RE"], "8060")
+
     def test_uses_gspread_ignore_all_as_a_list(self) -> None:
         worksheet = Mock()
         worksheet.get_all_records.return_value = [{"RE": "6588"}]
