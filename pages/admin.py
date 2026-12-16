@@ -21,6 +21,7 @@ from openpyxl.utils import get_column_letter
 from utils._auth import FIRST_LOGIN_PREFIX
 from utils._config import (
     HEADERS_USERS,
+    normalizar_identificador_usuario,
     get_producao_dois_meses_atras_spreadsheet_id,
     get_producao_mes_anterior_spreadsheet_id,
     get_producao_spreadsheet_id,
@@ -47,6 +48,7 @@ if not st.session_state.get("authenticated", False):
 info_logado = st.session_state.get("user_info", {}) or {}
 nome_logado = str(info_logado.get("tecnico", "")).strip().upper()
 login_logado = str(info_logado.get("login", "")).strip().upper()
+login_re_logado = str(info_logado.get("login_re", "")).strip().upper()
 user_logado = str(info_logado.get("user", "")).strip().upper()
 perfil_logado = str(info_logado.get("perfil", "")).strip().upper()
 
@@ -2548,16 +2550,21 @@ with tab_logins:
         st.error(f"Não foi possível carregar a base de logins: {exc}")
         df_users = pd.DataFrame(columns=HEADERS_USERS)
 
-    colunas_publicas = ["Técnico", "Login", "User", "Perfil"]
+    colunas_publicas = ["Técnico", "Login TOA", "Login RE", "User", "Perfil"]
     st.dataframe(df_users[colunas_publicas], width="stretch", hide_index=True)
 
     st.subheader("Adicionar login")
     with st.form("form_novo_login", clear_on_submit=True):
-        novo_tecnico, novo_login, novo_user = st.columns(3)
+        novo_tecnico, novo_login_toa, novo_login_re, novo_user = st.columns(4)
         with novo_tecnico:
             tecnico = st.text_input("Técnico")
-        with novo_login:
-            login = st.text_input("Login")
+        with novo_login_toa:
+            login_toa = st.text_input(
+                "Login TOA (opcional)",
+                help="Usado para vincular o técnico às bases operacionais.",
+            )
+        with novo_login_re:
+            login_re = st.text_input("Login RE")
         with novo_user:
             user = st.text_input("User")
         nova_senha, novo_perfil = st.columns(2)
@@ -2568,31 +2575,36 @@ with tab_logins:
         criar = st.form_submit_button("Criar login", type="primary")
 
     if criar:
-        login_limpo = login.strip()
-        user_limpo = user.strip()
-        if not tecnico.strip() or not login_limpo or not user_limpo or not senha:
-            st.error("Preencha Técnico, Login, User e Senha.")
+        login_toa_limpo = normalizar_identificador_usuario(login_toa)
+        login_re_limpo = normalizar_identificador_usuario(login_re)
+        user_limpo = normalizar_identificador_usuario(user)
+        credenciais_existentes = {
+            normalizar_identificador_usuario(valor)
+            for valor in df_users[["Login RE", "User"]].to_numpy().ravel()
+        }
+        credenciais_existentes.discard("")
+        login_toa_duplicado = bool(login_toa_limpo) and (
+            df_users["Login TOA"]
+            .map(normalizar_identificador_usuario)
+            .eq(login_toa_limpo)
+            .any()
+        )
+        if not tecnico.strip() or not login_re_limpo or not user_limpo or not senha:
+            st.error("Preencha Técnico, Login RE, User e Senha.")
+        elif perfil == "TÉCNICO" and not login_toa_limpo:
+            st.error("Informe o Login TOA para vincular o técnico às bases operacionais.")
         elif len(senha.strip()) < 6:
             st.error("A senha deve possuir no mínimo 6 caracteres.")
         elif (
-            df_users["Login"]
-            .astype(str)
-            .str.strip()
-            .str.upper()
-            .eq(login_limpo.upper())
-            .any()
-            or df_users["User"]
-            .astype(str)
-            .str.strip()
-            .str.upper()
-            .eq(user_limpo.upper())
-            .any()
+            bool({login_re_limpo, user_limpo} & credenciais_existentes)
+            or login_toa_duplicado
         ):
-            st.error("Login ou User já cadastrado.")
+            st.error("Login RE, Login TOA ou User já cadastrado.")
         else:
             novo_registro = {
                 "Técnico": tecnico.strip(),
-                "Login": login_limpo,
+                "Login TOA": login_toa_limpo,
+                "Login RE": login_re_limpo,
                 "User": user_limpo,
                 # Toda senha definida pelo Admin exige troca no primeiro acesso.
                 "Pass": FIRST_LOGIN_PREFIX + bcrypt.hashpw(
@@ -2611,9 +2623,37 @@ with tab_logins:
 
     if not df_users.empty:
         st.subheader("Editar ou excluir login")
-        logins = df_users["Login"].astype(str).tolist()
-        login_selecionado = st.selectbox("Login cadastrado", logins)
-        indice = df_users.index[df_users["Login"].astype(str) == login_selecionado][0]
+        indices_usuarios = list(df_users.index)
+        posicao_por_indice = {
+            indice_usuario: posicao + 1
+            for posicao, indice_usuario in enumerate(indices_usuarios)
+        }
+
+        def rotulo_usuario(indice_usuario: Any) -> str:
+            usuario = df_users.loc[indice_usuario]
+            tecnico_rotulo = str(usuario.get("Técnico", "")).strip() or "Sem nome"
+            login_toa_rotulo = (
+                normalizar_identificador_usuario(usuario.get("Login TOA", ""))
+                or "Sem TOA"
+            )
+            login_re_rotulo = (
+                normalizar_identificador_usuario(usuario.get("Login RE", ""))
+                or "Sem RE"
+            )
+            user_rotulo = (
+                normalizar_identificador_usuario(usuario.get("User", ""))
+                or "Sem User"
+            )
+            return (
+                f"#{posicao_por_indice[indice_usuario]} · {tecnico_rotulo} · "
+                f"RE {login_re_rotulo} · TOA {login_toa_rotulo} · User {user_rotulo}"
+            )
+
+        indice = st.selectbox(
+            "Cadastro para editar ou excluir",
+            options=indices_usuarios,
+            format_func=rotulo_usuario,
+        )
         usuario_atual = df_users.loc[indice]
 
         with st.form("form_editar_login"):
@@ -2636,6 +2676,21 @@ with tab_logins:
                         else 0
                     ),
                 )
+            edit_login_toa, edit_login_re = st.columns(2)
+            with edit_login_toa:
+                login_toa_editado = st.text_input(
+                    "Login TOA",
+                    value=normalizar_identificador_usuario(
+                        usuario_atual.get("Login TOA", "")
+                    ),
+                )
+            with edit_login_re:
+                login_re_editado = st.text_input(
+                    "Login RE",
+                    value=normalizar_identificador_usuario(
+                        usuario_atual.get("Login RE", "")
+                    ),
+                )
             senha_editada = st.text_input(
                 "Nova senha (deixe vazio para manter)", type="password"
             )
@@ -2644,22 +2699,45 @@ with tab_logins:
         excluir = st.button("Excluir login selecionado", type="secondary")
 
         if salvar_edicao:
-            user_editado_limpo = user_editado.strip()
-            outros_users = df_users.index[
-                (
-                    df_users["User"].astype(str).str.strip().str.upper()
-                    == user_editado_limpo.upper()
-                )
-                & (df_users.index != indice)
-            ]
-            if not tecnico_editado.strip() or not user_editado_limpo:
-                st.error("Técnico e User são obrigatórios.")
-            elif len(outros_users) > 0:
-                st.error("User já cadastrado para outro login.")
+            login_toa_editado_limpo = normalizar_identificador_usuario(
+                login_toa_editado
+            )
+            login_re_editado_limpo = normalizar_identificador_usuario(
+                login_re_editado
+            )
+            user_editado_limpo = normalizar_identificador_usuario(user_editado)
+            outros_usuarios = df_users.drop(index=indice)
+            credenciais_existentes = {
+                normalizar_identificador_usuario(valor)
+                for valor in outros_usuarios[["Login RE", "User"]].to_numpy().ravel()
+            }
+            credenciais_existentes.discard("")
+            duplicado_credencial = bool(
+                {login_re_editado_limpo, user_editado_limpo}
+                & credenciais_existentes
+            )
+            duplicado_toa = bool(login_toa_editado_limpo) and (
+                outros_usuarios["Login TOA"]
+                .map(normalizar_identificador_usuario)
+                .eq(login_toa_editado_limpo)
+                .any()
+            )
+            if (
+                not tecnico_editado.strip()
+                or not login_re_editado_limpo
+                or not user_editado_limpo
+            ):
+                st.error("Técnico, Login RE e User são obrigatórios.")
+            elif perfil_editado == "TÉCNICO" and not login_toa_editado_limpo:
+                st.error("Informe o Login TOA para vincular o técnico às bases operacionais.")
+            elif duplicado_credencial or duplicado_toa:
+                st.error("Login RE, Login TOA ou User já cadastrado para outro usuário.")
             elif senha_editada and len(senha_editada.strip()) < 6:
                 st.error("A nova senha deve possuir no mínimo 6 caracteres.")
             else:
                 df_users.loc[indice, "Técnico"] = tecnico_editado.strip()
+                df_users.loc[indice, "Login TOA"] = login_toa_editado_limpo
+                df_users.loc[indice, "Login RE"] = login_re_editado_limpo
                 df_users.loc[indice, "User"] = user_editado_limpo
                 df_users.loc[indice, "Perfil"] = perfil_editado
                 if senha_editada:
@@ -2674,7 +2752,19 @@ with tab_logins:
                     st.error("Não foi possível salvar as alterações.")
 
         if excluir:
-            if login_selecionado.strip().upper() == login_logado.strip().upper():
+            mesmo_login_re = bool(login_re_logado) and (
+                normalizar_identificador_usuario(usuario_atual.get("Login RE", ""))
+                == normalizar_identificador_usuario(login_re_logado)
+            )
+            mesmo_login_toa = bool(login_logado) and (
+                normalizar_identificador_usuario(usuario_atual.get("Login TOA", ""))
+                == normalizar_identificador_usuario(login_logado)
+            )
+            mesmo_user = bool(user_logado) and (
+                normalizar_identificador_usuario(usuario_atual.get("User", ""))
+                == normalizar_identificador_usuario(user_logado)
+            )
+            if mesmo_login_re or mesmo_login_toa or mesmo_user:
                 st.error("Não é permitido excluir o login atualmente utilizado.")
             else:
                 df_restante = df_users.drop(index=indice).reset_index(drop=True)

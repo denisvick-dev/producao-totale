@@ -6,6 +6,7 @@ import unicodedata
 import streamlit as st
 
 from utils._auth import AuthManager
+from utils._config import normalizar_identificador_usuario
 from utils._database import get_db
 
 # ====================================================
@@ -138,7 +139,7 @@ def render_sidebar_login() -> None:
         st.divider()
         st.markdown("**Como entrar**")
         st.caption(
-            "Use seu **User** (ex: DENIS.ADMIN) ou **Login RE** (ex: Z659935) e a senha cadastrada."
+            "Use seu **User** (ex: DENIS.ADMIN) ou **Login RE** (ex: 7959) e a senha cadastrada."
         )
         st.divider()
         st.markdown(
@@ -179,9 +180,8 @@ def _buscar_conta_por_nome(nome: str) -> list[dict[str, str]]:
 
     linha = correspondencias.iloc[0]
     conta = {}
-    for campo in ("Login", "User"):
-        valor = str(linha.get(campo, "")).strip()
-        conta[campo] = "" if valor.lower() in {"nan", "none", "<na>"} else valor
+    for campo in ("Login RE", "User"):
+        conta[campo] = normalizar_identificador_usuario(linha.get(campo, ""))
     return [conta]
 
 
@@ -200,7 +200,7 @@ def tela_login() -> None:
                 unsafe_allow_html=True,
             )
             identifier = st.text_input(
-                "User ou Login RE", placeholder="Ex: DENIS.ADMIN ou Z659935"
+                "User ou Login RE", placeholder="Ex: DENIS.ADMIN ou 7959"
             )
             password = st.text_input("Senha", type="password", placeholder="••••••••")
             submit = st.form_submit_button("AUTENTICAR", width="stretch")
@@ -234,16 +234,16 @@ def tela_login() -> None:
                         contas = _buscar_conta_por_nome(nome_busca)
                     except Exception:
                         contas = []
-                    if len(contas) == 1 and contas[0]["Login"] and contas[0]["User"]:
+                    if len(contas) == 1 and (contas[0]["Login RE"] or contas[0]["User"]):
                         st.success("Cadastro encontrado. Use um destes identificadores para entrar:")
-                        col_login, col_user = st.columns(2)
-                        col_login.text_input(
-                            "Login RE", value=contas[0]["Login"], disabled=True,
-                            key=f"login_encontrado_{tentativas + 1}",
-                        )
+                        col_user, col_login_re = st.columns(2)
                         col_user.text_input(
                             "User", value=contas[0]["User"], disabled=True,
                             key=f"user_encontrado_{tentativas + 1}",
+                        )
+                        col_login_re.text_input(
+                            "Login RE", value=contas[0]["Login RE"], disabled=True,
+                            key=f"login_re_encontrado_{tentativas + 1}",
                         )
                     else:
                         st.info("Não foi possível localizar um cadastro único com esse nome. Confira a grafia ou fale com seu supervisor.")
@@ -276,13 +276,13 @@ def tela_trocar_senha() -> None:
             primeiro_acesso = bool(st.session_state.get("force_password_change", False))
             if primeiro_acesso:
                 info_usuario = st.session_state.get("user_info", {}) or {}
-                identifier = str(info_usuario.get("login") or info_usuario.get("user") or "")
+                identifier = str(info_usuario.get("login_re") or info_usuario.get("user") or "")
                 st.info("Primeiro acesso: altere a senha temporária para liberar o portal.")
                 st.text_input("Conta autenticada", value=identifier, disabled=True)
             else:
                 identifier = st.text_input(
                     "Seu User ou Login RE",
-                    placeholder="Ex: DENIS.ADMIN ou Z659935",
+                    placeholder="Ex: DENIS.ADMIN ou 7959",
                 )
             old_pass = st.text_input(
                 "Senha Atual", type="password", placeholder="Digite sua senha atual"

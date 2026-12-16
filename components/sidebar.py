@@ -418,7 +418,7 @@ def render_sidebar_corp(
                 <div class="sidebar-brand">⚡ Totale · Portal</div>
                 <div class="sidebar-avatar">{_iniciais(tecnico)}</div>
                 <div class="sidebar-name">{tecnico}</div>
-                <div class="sidebar-meta">Login: <code>{login_code}</code></div>
+                <div class="sidebar-meta">Login TOA: <code>{login_code}</code></div>
                 <div class="sidebar-meta">User: <code>{user_code}</code></div>
                 <div class="sidebar-status">
                     <span class="sidebar-status-dot"></span> Online
