@@ -104,7 +104,7 @@ class GoogleSheetsDB:
     def _ler_usuarios(self) -> pd.DataFrame:
         ws = self._get_worksheet(USERS_SPREADSHEET_ID)
         # Mantém identificadores numéricos (principalmente Login RE) como texto.
-        records = ws.get_all_records(numericise_ignore="all")
+        records = ws.get_all_records(numericise_ignore=["all"])
         return (
             pd.DataFrame(records)
             if records
