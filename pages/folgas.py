@@ -15,7 +15,6 @@ from utils._folgas import (
     FOLGAS,
     buscar_registro_pessoal,
     carregar_escala,
-    normalizar,
 )
 
 st.set_page_config(
@@ -257,25 +256,22 @@ if registro_pessoal is None:
     st.caption("Peça à liderança para conferir o login cadastrado na planilha ou a atualização do arquivo.")
     st.stop()
 
-if (
-    nome_logado
-    and normalizar(registro_pessoal.get("nome")) != normalizar(nome_logado)
-):
-    st.info(
-        f"Exibindo a escala de {registro_pessoal['nome']}, "
-        f"vinculada ao login de {nome_logado}."
-    )
-
 agenda = schedule_frame(registro_pessoal)
 agenda = agenda[agenda["Data"].isin(datas_calendario)].copy()
 folgas = agenda[agenda["Escala"].isin(FOLGAS)].copy()
 proximas = folgas[folgas["Data"] >= hoje].copy()
 domingos = int(folgas[folgas["Data"].map(lambda d: d.weekday() == 6)].shape[0])
 
+nome_exibido = (
+    nome_logado.split()[0].title()
+    if nome_logado
+    else registro_pessoal["nome"].split()[0].title()
+)
+login_exibido = login_logado or str(registro_pessoal.get("login", "")).strip()
 render_section_header(
     "🗓️",
-    f"Olá, {registro_pessoal['nome'].split()[0].title()}",
-    badge=f"Login {registro_pessoal['login']}",
+    f"Olá, {nome_exibido}",
+    badge=f"Login {login_exibido}",
 )
 k1, k2, k3 = st.columns(3)
 render_kpi(k1, "Folgas no período", str(len(folgas)), "F · FC · FF", tema="azul", colorida=True)
