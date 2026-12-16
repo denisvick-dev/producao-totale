@@ -129,10 +129,11 @@ IDs históricos são configuráveis por Secrets conforme as competências avanç
 ## Autenticação
 
 `AuthManager.validar_senha()` confirma login e senha **sem abrir sessão** e é
-usada na troca de senha. Somente `AuthManager.login()` autentica o usuário. A
+usada na troca de senha. Somente `AuthManager.login()` autentica o usuário. O
+acesso aceita **User** ou **Login RE** (campo `Login` da base de usuários). A
 lista completa de colaboradores não é exibida nas telas públicas. A tela de
 login permite busca por nome (até cinco buscas por sessão), retornando somente
-Login e User quando há uma única correspondência; a gestão/listagem integral segue
+Login RE e User quando há uma única correspondência; a gestão/listagem integral segue
 restrita à aba `🔐 Logins` do painel Admin. Logins criados ou com
 senha redefinida pelo Admin são marcados para troca obrigatória no primeiro
 acesso: o usuário só entra no portal após validar a senha inicial e salvar uma

@@ -38,7 +38,7 @@ class AuthManager:
         Em caso de sucesso, abre a sessão do portal.
 
         Parâmetros:
-            identifier: Login (ex: Z569935) ou User (ex: DENIS.ADMIN)
+            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: Z569935)
             password: Senha em texto plano informada no formulário
 
         Retorna:
@@ -157,7 +157,7 @@ class AuthManager:
         st.session_state["is_admin"] = is_admin
         st.session_state["user_info"] = {
             "tecnico": nome_tecnico,   # coluna Técnico
-            "login": login_codigo,     # coluna Login (Z...)
+            "login": login_codigo,     # Login RE (coluna Login; código Z...)
             "user": user_nome,         # coluna User (NOME.SOBRENOME)
             "perfil": perfil_usuario,
         }
@@ -173,7 +173,7 @@ class AuthManager:
         Gera o Hash Bcrypt da nova senha e atualiza o cadastro no banco/planilha.
 
         Parâmetros:
-            identifier: Login (ex: Z569935) ou User (ex: DENIS.ADMIN)
+            identifier: User (ex: DENIS.ADMIN) ou Login RE (ex: Z569935)
             nova_senha: Nova senha em texto plano (mínimo 6 caracteres)
 
         Retorna:

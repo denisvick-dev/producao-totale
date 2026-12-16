@@ -138,7 +138,7 @@ def render_sidebar_login() -> None:
         st.divider()
         st.markdown("**Como entrar**")
         st.caption(
-            "Use seu **Login** (ex: Z659935) ou **User** (ex: DENIS.ADMIN) e a senha cadastrada."
+            "Use seu **User** (ex: DENIS.ADMIN) ou **Login RE** (ex: Z659935) e a senha cadastrada."
         )
         st.divider()
         st.markdown(
@@ -200,7 +200,7 @@ def tela_login() -> None:
                 unsafe_allow_html=True,
             )
             identifier = st.text_input(
-                "Login ou User", placeholder="Ex: Z659935 ou DENIS.ADMIN"
+                "User ou Login RE", placeholder="Ex: DENIS.ADMIN ou Z659935"
             )
             password = st.text_input("Senha", type="password", placeholder="••••••••")
             submit = st.form_submit_button("AUTENTICAR", width="stretch")
@@ -218,10 +218,10 @@ def tela_login() -> None:
                     else:
                         st.error(f"❌ {message}")
 
-        with st.expander("🔎 Não sabe seu Login ou User? Pesquise pelo nome"):
+        with st.expander("🔎 Não sabe seu User ou Login RE? Pesquise pelo nome"):
             st.caption("Digite seu nome ou parte dele (mínimo de 4 caracteres). Só exibimos o resultado quando há um único cadastro correspondente; senhas nunca são mostradas.")
             nome_busca = st.text_input("Nome completo", key="busca_nome_acesso")
-            buscar = st.button("Buscar Login e User", key="buscar_identificadores_login")
+            buscar = st.button("Buscar User e Login RE", key="buscar_identificadores_login")
             if buscar:
                 tentativas = int(st.session_state.get("busca_nome_tentativas", 0))
                 if tentativas >= 5:
@@ -238,7 +238,7 @@ def tela_login() -> None:
                         st.success("Cadastro encontrado. Use um destes identificadores para entrar:")
                         col_login, col_user = st.columns(2)
                         col_login.text_input(
-                            "Login", value=contas[0]["Login"], disabled=True,
+                            "Login RE", value=contas[0]["Login"], disabled=True,
                             key=f"login_encontrado_{tentativas + 1}",
                         )
                         col_user.text_input(
@@ -280,7 +280,10 @@ def tela_trocar_senha() -> None:
                 st.info("Primeiro acesso: altere a senha temporária para liberar o portal.")
                 st.text_input("Conta autenticada", value=identifier, disabled=True)
             else:
-                identifier = st.text_input("Seu Login ou User", placeholder="Ex: Z659935")
+                identifier = st.text_input(
+                    "Seu User ou Login RE",
+                    placeholder="Ex: DENIS.ADMIN ou Z659935",
+                )
             old_pass = st.text_input(
                 "Senha Atual", type="password", placeholder="Digite sua senha atual"
             )
