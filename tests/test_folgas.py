@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from datetime import date, timedelta
 
-from utils._folgas import FOLGAS, parse_rows, proxima_folga
+from utils._folgas import FOLGAS, buscar_registro_pessoal, parse_rows, proxima_folga
 from utils._folgas_dashboard import _conformidade, _resumo_diario
 
 
@@ -52,6 +52,48 @@ class TestParserEscalaFolgas(unittest.TestCase):
         resumo = escala["records"][0]["resumo"]
         self.assertEqual(resumo["Horas 16-31"], "08:24:00")
         self.assertEqual(resumo["Status"], "OK")
+
+    def test_vinculo_de_escala_tem_precedencia_sobre_o_login(self) -> None:
+        escala_airon = {
+            "nome": "AIRON HENRIQUE FERREIRA MINA",
+            "login": "Z-AIRON",
+            "dias": {},
+        }
+        escala_jose = {
+            "nome": "José Cássio Alves Sampaio",
+            "login": "Z-JOSE",
+            "dias": {},
+        }
+        registro = buscar_registro_pessoal(
+            [escala_airon, escala_jose],
+            "AIRON HENRIQUE FERREIRA MINA",
+            "Z-AIRON",
+        )
+        self.assertIs(registro, escala_jose)
+
+    def test_vinculo_ausente_nao_cai_na_escala_da_conta(self) -> None:
+        escala_airon = {
+            "nome": "AIRON HENRIQUE FERREIRA MINA",
+            "login": "Z-AIRON",
+            "dias": {},
+        }
+        registro = buscar_registro_pessoal(
+            [escala_airon],
+            "AIRON HENRIQUE FERREIRA MINA",
+            "Z-AIRON",
+        )
+        self.assertIsNone(registro)
+
+    def test_busca_de_escala_padrao_prefere_login_e_faz_fallback_por_nome(self) -> None:
+        escala = {"nome": "Pessoa de Teste", "login": "Z123", "dias": {}}
+        self.assertIs(
+            buscar_registro_pessoal([escala], "Outro Nome", "z123"),
+            escala,
+        )
+        self.assertIs(
+            buscar_registro_pessoal([escala], "Pessoa de Teste", "Z-ERRADO"),
+            escala,
+        )
 
     def test_proxima_folga_inclui_hoje_e_considera_ff(self) -> None:
         record = {

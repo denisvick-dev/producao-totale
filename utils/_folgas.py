@@ -41,6 +41,61 @@ def normalizar(texto: Any) -> str:
     )
 
 
+# Alguns acessos acompanham uma escala nominal diferente. A associação se
+# aplica somente à consulta de folgas; não altera a identidade nem os demais
+# dados do usuário autenticado.
+VINCULOS_ESCALA_POR_TECNICO: dict[str, str] = {
+    "AIRON HENRIQUE FERREIRA MINA": "JOSE CASSIO ALVES SAMPAIO",
+}
+
+
+def buscar_registro_pessoal(
+    records: list[dict[str, Any]], nome: str, login: str
+) -> dict[str, Any] | None:
+    """Localiza a escala pessoal, respeitando vínculos de escala configurados.
+
+    Quando há um vínculo explícito, ele tem precedência sobre o login da
+    planilha e não cai silenciosamente na escala de outra pessoa caso o destino
+    esteja ausente. Para os demais usuários, preserva a busca por login e o
+    fallback existente por nome.
+    """
+    nome_normalizado = normalizar(nome)
+    nome_vinculado = VINCULOS_ESCALA_POR_TECNICO.get(nome_normalizado)
+    if nome_vinculado:
+        return next(
+            (
+                record
+                for record in records
+                if normalizar(record.get("nome")) == nome_vinculado
+            ),
+            None,
+        )
+
+    login_normalizado = str(login or "").strip().upper()
+    if login_normalizado:
+        registro_por_login = next(
+            (
+                record
+                for record in records
+                if str(record.get("login", "")).strip().upper() == login_normalizado
+            ),
+            None,
+        )
+        if registro_por_login is not None:
+            return registro_por_login
+
+    if nome_normalizado:
+        return next(
+            (
+                record
+                for record in records
+                if normalizar(record.get("nome")) == nome_normalizado
+            ),
+            None,
+        )
+    return None
+
+
 def proxima_folga(record: dict[str, Any], a_partir_de: date) -> tuple[date, str] | None:
     """Devolve a próxima data de descanso (F, FC ou FF), incluindo hoje."""
     dias = record.get("dias", {})

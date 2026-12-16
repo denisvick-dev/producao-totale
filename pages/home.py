@@ -18,7 +18,12 @@ import pandas as pd
 import streamlit as st
 
 from utils._folgas import CODIGOS as CODIGOS_FOLGAS
-from utils._folgas import FOLGAS, carregar_escala
+from utils._folgas import (
+    FOLGAS,
+    buscar_registro_pessoal,
+    carregar_escala,
+    normalizar,
+)
 from utils._home_data import (
     resumo_consultivo,
     resumo_indicadores,
@@ -106,6 +111,7 @@ render_hero_totale_1(
 # 3. CARREGAMENTO DAS PRÉVIAS
 # ====================================================
 folga_proxima: tuple[date, str] | None = None
+nome_escala_folga = ""
 hoje_local = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 with st.spinner("Reunindo seu resumo..."):
     producao = resumo_producao(nome_logado, login_logado, user_logado, is_admin)
@@ -114,13 +120,10 @@ with st.spinner("Reunindo seu resumo..."):
     if not is_admin and login_logado:
         try:
             escala_folgas = carregar_escala()
-            registro_folgas = next(
-                (
-                    registro
-                    for registro in (escala_folgas or {}).get("records", [])
-                    if str(registro.get("login", "")).strip().upper() == login_logado.upper()
-                ),
-                None,
+            registro_folgas = buscar_registro_pessoal(
+                (escala_folgas or {}).get("records", []),
+                nome_logado,
+                login_logado,
             )
             if registro_folgas:
                 data_folga_amanha = hoje_local + timedelta(days=1)
@@ -129,13 +132,23 @@ with st.spinner("Reunindo seu resumo..."):
                 ).strip().upper()
                 if codigo_amanha in FOLGAS:
                     folga_proxima = (data_folga_amanha, codigo_amanha)
+                    if (
+                        nome_logado
+                        and normalizar(registro_folgas.get("nome"))
+                        != normalizar(nome_logado)
+                    ):
+                        nome_escala_folga = str(registro_folgas.get("nome", "")).strip()
         except Exception:
             # Uma falha na fonte de escala não deve impedir a abertura da página inicial.
             folga_proxima = None
 
 if folga_proxima:
     data_folga, codigo_folga = folga_proxima
-    chamada_folga = "Sua folga é amanhã!"
+    chamada_folga = (
+        f"A folga de {nome_escala_folga} é amanhã!"
+        if nome_escala_folga
+        else "Sua folga é amanhã!"
+    )
     data_folga_texto = f"Amanhã · {data_folga.strftime('%d/%m/%Y')}"
     descricao_folga = CODIGOS_FOLGAS.get(codigo_folga, "Folga")
     st.markdown(
