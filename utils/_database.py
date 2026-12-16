@@ -15,6 +15,7 @@ from ._config import (
     HEADERS_USERS,
     PRODUCAO_SPREADSHEET_ID,
     USERS_SPREADSHEET_ID,
+    USERS_WORKSHEET_NAME,
     WORKSHEET_NAME,
     get_credentials_dict,
     normalizar_identificador_usuario,
@@ -89,20 +90,21 @@ class GoogleSheetsDB:
 
         self.client = gspread.authorize(self.credentials)
 
-    def _get_worksheet(self, spreadsheet_id: str):
-        """Tenta abrir a planilha como Google Sheets nativo."""
+    def _get_worksheet(
+        self, spreadsheet_id: str, worksheet_name: int | str | None = None
+    ):
+        """Abre uma aba por índice ou título, com fallback ao padrão antigo."""
         spreadsheet = self.client.open_by_key(spreadsheet_id)
-        ws = (
-            spreadsheet.get_worksheet(WORKSHEET_NAME)
-            if isinstance(WORKSHEET_NAME, int)
-            else None
-        )
-        if ws is None:
-            ws = spreadsheet.sheet1
-        return ws
+        selecionada = WORKSHEET_NAME if worksheet_name is None else worksheet_name
+        if isinstance(selecionada, int):
+            worksheet = spreadsheet.get_worksheet(selecionada)
+            return worksheet if worksheet is not None else spreadsheet.sheet1
+        if isinstance(selecionada, str):
+            return spreadsheet.worksheet(selecionada)
+        return spreadsheet.sheet1
 
     def _ler_usuarios(self) -> pd.DataFrame:
-        ws = self._get_worksheet(USERS_SPREADSHEET_ID)
+        ws = self._get_worksheet(USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME)
         # Mantém identificadores numéricos (principalmente Login RE) como texto.
         records = ws.get_all_records(numericise_ignore=["all"])
         return (
@@ -125,7 +127,7 @@ class GoogleSheetsDB:
             if df.empty:
                 return False
 
-            ws = self._get_worksheet(USERS_SPREADSHEET_ID)
+            ws = self._get_worksheet(USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME)
             upload_df = df.copy().fillna("")
             rows: list[list[Any]] = [list(upload_df.columns.astype(str))]
             rows.extend(

@@ -129,8 +129,9 @@ IDs históricos são configuráveis por Secrets conforme as competências avanç
 ## Autenticação
 
 `AuthManager.validar_senha()` confirma login e senha **sem abrir sessão** e é
-usada na troca de senha. Somente `AuthManager.login()` autentica o usuário. O
-acesso aceita **User** ou **Login RE**; o **Login TOA** é mantido separadamente
+usada na troca de senha. Somente `AuthManager.login()` autentica o usuário. A
+base de autenticação é lida e gravada na aba `LOGINS` da planilha de usuários.
+O acesso aceita **User** ou **Login RE**; o **Login TOA** é mantido separadamente
 para vincular o técnico às bases operacionais. A lista completa de colaboradores
 não é exibida nas telas públicas. A tela de login permite busca por nome (até
 cinco buscas por sessão), retornando somente Login RE e User quando há uma única
