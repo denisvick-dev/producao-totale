@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from utils._auth import AuthManager
-from utils._config import HEADERS_USERS
+from utils._config import HEADERS_USERS, USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME
 from utils._database import GoogleSheetsDB, _normalizar_colunas_usuarios
 
 
@@ -66,8 +66,50 @@ class TestLoginIdentifiers(unittest.TestCase):
 
         records = database._ler_usuarios()
 
+        database._get_worksheet.assert_called_once_with(
+            USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME
+        )
         worksheet.get_all_records.assert_called_once_with(numericise_ignore=["all"])
         self.assertEqual(records.loc[0, "RE"], "6588")
+
+    def test_resolves_the_requested_worksheet_title(self) -> None:
+        worksheet = Mock()
+        spreadsheet = Mock()
+        spreadsheet.worksheet.return_value = worksheet
+        database = GoogleSheetsDB.__new__(GoogleSheetsDB)
+        database.client = Mock()
+        database.client.open_by_key.return_value = spreadsheet
+
+        result = database._get_worksheet(USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME)
+
+        self.assertIs(result, worksheet)
+        database.client.open_by_key.assert_called_once_with(USERS_SPREADSHEET_ID)
+        spreadsheet.worksheet.assert_called_once_with("LOGINS")
+
+    def test_saves_users_back_to_the_logins_worksheet(self) -> None:
+        worksheet = Mock()
+        database = GoogleSheetsDB.__new__(GoogleSheetsDB)
+        database._get_worksheet = Mock(return_value=worksheet)
+        users = pd.DataFrame(
+            [
+                {
+                    "Técnico": "Pessoa de Teste",
+                    "Login TOA": "Z123456",
+                    "Login RE": "6588",
+                    "User": "PESSOA.TESTE",
+                    "Pass": "hash",
+                    "Perfil": "TÉCNICO",
+                }
+            ]
+        )
+
+        self.assertTrue(database.save_users_dataframe(users))
+
+        database._get_worksheet.assert_called_once_with(
+            USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME
+        )
+        worksheet.clear.assert_called_once_with()
+        worksheet.update.assert_called_once()
 
     def _validate(self, identifier: str) -> tuple[bool, str, object]:
         with patch("utils._auth.get_db", return_value=self.db):

@@ -19,7 +19,8 @@ FOLGAS_SPREADSHEET_ID: str = "1M4PURv2GlzpZkDu3_gfmIsU7hXxlzUwdgA3b91assiM"
 # chave "indicadores_spreadsheet_id".
 INDICADORES_SPREADSHEET_ID: str = "1k6NrvdZzdSV_sGOQkMKIssEhh7p7wyO0"
 
-WORKSHEET_NAME: int = 0  # Primeira aba de cada planilha
+USERS_WORKSHEET_NAME: str = "LOGINS"  # Aba de acesso da planilha de usuários
+WORKSHEET_NAME: int = 0  # Primeira aba usada como padrão nas demais planilhas
 
 HEADERS_USERS = [
     "Técnico",
