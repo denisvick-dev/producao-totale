@@ -7,7 +7,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from utils._auth import AuthManager
+from utils._auth import FIRST_LOGIN_PREFIX, AuthManager
 from utils._config import HEADERS_USERS, USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME
 from utils._database import GoogleSheetsDB, _normalizar_colunas_usuarios
 
@@ -15,9 +15,13 @@ from utils._database import GoogleSheetsDB, _normalizar_colunas_usuarios
 class FakeUserDatabase:
     def __init__(self, users: pd.DataFrame) -> None:
         self.users = users
+        self.access_logs: list[dict[str, object]] = []
 
     def get_users_dataframe(self) -> pd.DataFrame:
         return self.users
+
+    def registrar_acesso(self, user_info: dict[str, object]) -> None:
+        self.access_logs.append(user_info)
 
 
 class TestLoginIdentifiers(unittest.TestCase):
@@ -166,6 +170,63 @@ class TestLoginIdentifiers(unittest.TestCase):
         info = session["user_info"]
         self.assertEqual(info["login"], "Z652293")
         self.assertEqual(info["login_re"], "8427")
+
+    def test_successful_login_records_only_public_session_data(self) -> None:
+        session: dict[str, object] = {}
+        with (
+            patch("utils._auth.get_db", return_value=self.db),
+            patch("utils._auth.st.session_state", session),
+        ):
+            sucesso, _ = AuthManager().login("8427", "teste123")
+
+        self.assertTrue(sucesso)
+        self.assertEqual(len(self.db.access_logs), 1)
+        registro = self.db.access_logs[0]
+        self.assertEqual(registro["user"], "AIRON.HENRIQUE")
+        self.assertEqual(registro["login_re"], "8427")
+        self.assertNotIn("Pass", registro)
+
+    def test_failed_login_is_not_recorded_as_portal_access(self) -> None:
+        with patch("utils._auth.get_db", return_value=self.db):
+            sucesso, _ = AuthManager().login("8427", "senha errada")
+
+        self.assertFalse(sucesso)
+        self.assertEqual(self.db.access_logs, [])
+
+    def test_temporary_password_validation_is_not_portal_access(self) -> None:
+        linha = self.users.iloc[0].copy()
+        linha["Pass"] = FIRST_LOGIN_PREFIX + "hash temporário"
+        session: dict[str, object] = {}
+        with (
+            patch.object(
+                AuthManager,
+                "_validar_credenciais",
+                return_value=(True, "Login efetuado com sucesso!", linha),
+            ),
+            patch("utils._auth.get_db") as get_db_mock,
+            patch("utils._auth.st.session_state", session),
+        ):
+            sucesso, _ = AuthManager().login("8427", "temporária")
+
+        self.assertTrue(sucesso)
+        self.assertFalse(session["authenticated"])
+        self.assertTrue(session["force_password_change"])
+        get_db_mock.assert_not_called()
+
+    def test_access_log_failure_does_not_block_valid_login(self) -> None:
+        self.db.registrar_acesso = Mock(
+            side_effect=RuntimeError("Sheets indisponível")
+        )
+        session: dict[str, object] = {}
+        with (
+            patch("utils._auth.get_db", return_value=self.db),
+            patch("utils._auth.st.session_state", session),
+            self.assertLogs("utils._auth", level="ERROR"),
+        ):
+            sucesso, _ = AuthManager().login("8427", "teste123")
+
+        self.assertTrue(sucesso)
+        self.assertTrue(session["authenticated"])
 
 
 if __name__ == "__main__":

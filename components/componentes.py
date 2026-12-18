@@ -1421,6 +1421,7 @@ PAGINAS_MENU: dict[str, str] = {
     "consultivo": "🗣️ Consultivo",
     "indicadores": "⚡ Indicadores",
     "admin": "🛡️ Admin",
+    "acessos": "📋 Acessos",
 }
 
 _PERFIS_ADMIN = {
@@ -1477,17 +1478,19 @@ def injetar_css_menu_nomes(
 
     if admin:
         # A conta Admin usa o painel administrativo como entrada principal,
-        # mantendo também o acesso à visão operacional da escala.
+        # mantendo também o acesso à escala e à auditoria de entradas.
         for slug in mapa:
-            if slug not in {"admin", "folgas"}:
+            if slug not in {"admin", "folgas", "acessos"}:
                 regras.append(
                     f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
                     '{ display: none !important; }'
                 )
     else:
-        regras.append(
-            '[data-testid="stSidebarNav"] li:has(a[href*="admin"]) { display: none !important; }'
-        )
+        for slug in ("admin", "acessos"):
+            regras.append(
+                f'[data-testid="stSidebarNav"] li:has(a[href*="{slug}"]) '
+                '{ display: none !important; }'
+            )
 
     regras.append(
         """

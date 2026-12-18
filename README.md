@@ -8,7 +8,7 @@ metas e indicadores operacionais.
 - `streamlit_app.py`: autenticação e entrada do portal.
 - `pages/home.py`: Visão Geral unificada (página inicial após o login).
 - `pages/folgas.py`: consulta pessoal da escala de folgas e visão da equipe para perfis administrativos.
-- `pages/`: visões de Início, Folgas, Produção, Consultivo, Indicadores e Admin.
+- `pages/`: visões de Início, Folgas, Produção, Consultivo, Indicadores, Admin e Acessos.
 - `components/`: design system e componentes visuais reutilizáveis.
 - `utils/`: autenticação, banco, prévias da Visão Geral, configurações e leitura centralizada das bases.
 - `utils/_datasources.py`: loader único das bases de produção (abas `Prod` + `Gpon`), com validação de HTML, fallbacks de XLSX/CSV/Drive e acesso autenticado por service account.
@@ -100,8 +100,8 @@ código-fonte é interpretada como bloco de código e a página mostra as tags
 
 Todas as páginas autenticadas usam o mesmo card de perfil/logout
 (`render_sidebar_portal`) e o mesmo menu lateral (`injetar_css_menu_nomes`),
-com os itens Início, Produtividade, Consultivo, Indicadores e Admin. O item
-Admin só aparece para perfis administrativos.
+com os itens Início, Produtividade, Consultivo, Indicadores, Admin e Acessos.
+Os itens Admin e Acessos só aparecem para perfis administrativos.
 
 ## Visão Geral
 
@@ -141,6 +141,29 @@ senha redefinida pelo Admin são marcados para troca obrigatória no primeiro
 acesso: o usuário só entra no portal após validar a senha inicial e salvar uma
 nova senha. O marcador fica junto ao hash na coluna `Pass` e é removido após a
 troca bem-sucedida.
+
+## Histórico de acessos
+
+Todo login válido que libera o portal adiciona uma linha à aba `ACESSOS` da
+mesma planilha de usuários. A aba é criada automaticamente no primeiro login e
+armazena data/hora em UTC, técnico, Login RE, User, Login TOA, perfil e evento.
+Senhas e tentativas incorretas não são registradas. Validar uma senha temporária
+para trocá-la também não conta como acesso; o registro ocorre no login seguinte,
+quando o portal é efetivamente liberado. Se o Google Sheets estiver
+indisponível, o erro fica no log do servidor e não bloqueia um login válido.
+
+Administradores encontram a página **📋 Acessos** no menu. Ela funciona
+independentemente das bases de produção e apresenta:
+
+- quantidade de cadastros que já acessaram e que nunca acessaram;
+- total de logins, primeiro e último acesso por usuário;
+- histórico completo, com busca e exportação dos dados filtrados em CSV;
+- horários exibidos no fuso de Brasília (BRT), embora persistidos em UTC.
+
+O resumo por usuário considera os cadastros atuais e os associa ao histórico
+por Login RE ou User. O histórico completo preserva também registros de contas
+que eventualmente sejam excluídas. A service account precisa ter permissão de
+edição na planilha de usuários para criar a aba e acrescentar os registros.
 
 ## Dashboards Administrativos
 

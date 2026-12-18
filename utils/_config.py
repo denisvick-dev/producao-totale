@@ -20,6 +20,7 @@ FOLGAS_SPREADSHEET_ID: str = "1M4PURv2GlzpZkDu3_gfmIsU7hXxlzUwdgA3b91assiM"
 INDICADORES_SPREADSHEET_ID: str = "1k6NrvdZzdSV_sGOQkMKIssEhh7p7wyO0"
 
 USERS_WORKSHEET_NAME: str = "LOGINS"  # Aba de acesso da planilha de usuários
+ACCESS_LOG_WORKSHEET_NAME: str = "ACESSOS"
 WORKSHEET_NAME: int = 0  # Primeira aba usada como padrão nas demais planilhas
 
 HEADERS_USERS = [
@@ -29,6 +30,17 @@ HEADERS_USERS = [
     "User",
     "Pass",
     "Perfil",
+]
+
+# Somente dados de identificação e auditoria: senhas nunca entram neste log.
+HEADERS_ACCESS_LOG = [
+    "Data/Hora UTC",
+    "Técnico",
+    "Login RE",
+    "User",
+    "Login TOA",
+    "Perfil",
+    "Evento",
 ]
 
 
