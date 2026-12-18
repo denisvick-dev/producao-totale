@@ -9,9 +9,13 @@ import requests
 import streamlit as st
 from google.auth.transport.requests import Request
 from google.oauth2.service_account import Credentials
+from gspread.exceptions import APIError, WorksheetNotFound
 
 # Importa as configurações do seu projeto
+from ._access_log import criar_registro_acesso
 from ._config import (
+    ACCESS_LOG_WORKSHEET_NAME,
+    HEADERS_ACCESS_LOG,
     HEADERS_USERS,
     PRODUCAO_SPREADSHEET_ID,
     USERS_SPREADSHEET_ID,
@@ -189,6 +193,61 @@ class GoogleSheetsDB:
                     for key, value in df.loc[mascara].iloc[0].to_dict().items()
                 }
         return None
+
+    def _get_access_worksheet(self) -> gspread.Worksheet:
+        """Abre a aba de auditoria, criando-a e validando o cabeçalho."""
+        spreadsheet = self.client.open_by_key(USERS_SPREADSHEET_ID)
+        try:
+            worksheet = spreadsheet.worksheet(ACCESS_LOG_WORKSHEET_NAME)
+        except WorksheetNotFound:
+            try:
+                worksheet = spreadsheet.add_worksheet(
+                    title=ACCESS_LOG_WORKSHEET_NAME,
+                    rows=1,
+                    cols=len(HEADERS_ACCESS_LOG),
+                )
+            except APIError:
+                # Dois logins simultâneos podem tentar criar a aba ao mesmo
+                # tempo. Se outro já a criou, basta reutilizá-la.
+                worksheet = spreadsheet.worksheet(ACCESS_LOG_WORKSHEET_NAME)
+            else:
+                worksheet.update(
+                    range_name="A1", values=[HEADERS_ACCESS_LOG], raw=True
+                )
+                return worksheet
+
+        cabecalho = [str(valor).strip() for valor in worksheet.row_values(1)]
+        if not any(cabecalho):
+            worksheet.update(range_name="A1", values=[HEADERS_ACCESS_LOG], raw=True)
+            return worksheet
+
+        faltantes = [
+            coluna for coluna in HEADERS_ACCESS_LOG if coluna not in cabecalho
+        ]
+        if faltantes:
+            raise ValueError(
+                "A aba ACESSOS está com cabeçalho divergente. Colunas ausentes: "
+                + ", ".join(faltantes)
+            )
+        return worksheet
+
+    def registrar_acesso(self, user_info: dict[str, Any]) -> None:
+        """Acrescenta um login sem alterar nem ler a coluna de senhas."""
+        registro = criar_registro_acesso(user_info)
+        worksheet = self._get_access_worksheet()
+        cabecalho = [str(valor).strip() for valor in worksheet.row_values(1)]
+        valores = [registro.get(coluna, "") for coluna in cabecalho]
+        worksheet.append_row(valores, value_input_option="RAW")
+
+    def get_access_log_dataframe(self) -> pd.DataFrame:
+        """Retorna somente as colunas públicas do histórico de acessos."""
+        worksheet = self._get_access_worksheet()
+        records = worksheet.get_all_records(numericise_ignore=["all"])
+        return (
+            pd.DataFrame(records)
+            .reindex(columns=HEADERS_ACCESS_LOG, fill_value="")
+            .fillna("")
+        )
 
     # ========================================================
     # LOGICA ESPECIAL PARA PRODUÇÃO (EXCEL .XLSX)

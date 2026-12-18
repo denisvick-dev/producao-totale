@@ -75,7 +75,23 @@ class AuthManager:
         senha_salva = str(linha.get("Pass", "")).strip()
         primeiro_acesso = senha_salva.startswith(FIRST_LOGIN_PREFIX)
         self._abrir_sessao(linha, exigir_troca=primeiro_acesso)
-        return True, "É necessário trocar a senha no primeiro acesso." if primeiro_acesso else "Login efetuado com sucesso!"
+
+        # A validação da senha temporária ainda não libera o portal; somente
+        # um login que conclui a autenticação entra no histórico de acessos.
+        if not primeiro_acesso:
+            try:
+                get_db().registrar_acesso(st.session_state.get("user_info", {}))
+            except Exception:
+                # Auditoria é importante, mas uma indisponibilidade do Sheets
+                # não deve transformar um login válido em uma falha de acesso.
+                logger.exception("Não foi possível registrar o acesso no portal.")
+
+        mensagem_login = (
+            "É necessário trocar a senha no primeiro acesso."
+            if primeiro_acesso
+            else "Login efetuado com sucesso!"
+        )
+        return True, mensagem_login
 
     def _validar_credenciais(
         self, identifier: str, password: str
