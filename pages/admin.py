@@ -6,9 +6,8 @@ import locale
 import textwrap
 from datetime import timedelta
 from io import BytesIO
-from typing import Any, ClassVar
+from typing import Any
 
-import bcrypt
 import numpy as np
 import pandas as pd
 import plotly.express as px
@@ -18,16 +17,40 @@ import streamlit as st
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from utils._auth import FIRST_LOGIN_PREFIX
+from components.filtros import (
+    gravar_filtro_query,
+    ler_filtro_query,
+    render_filtro_periodo,
+)
+from utils._admin_processing import (
+    ConsultivoPreparado,
+    ProcessamentoAdmin,
+    ProducaoPreparada,
+    ResultadoFonte,
+    carregar_fonte_segura,
+    montar_historico_admin,
+    preparar_consultivo,
+    preparar_producao_admin,
+    processar_fonte_segura,
+)
+from utils._admin_processing import buscar_coluna as buscar_coluna_admin
+from utils._admin_processing import normalizar_pontos as normalizar_pontos_admin
 from utils._config import (
     HEADERS_USERS,
-    normalizar_identificador_usuario,
     get_producao_dois_meses_atras_spreadsheet_id,
     get_producao_mes_anterior_spreadsheet_id,
     get_producao_spreadsheet_id,
+    normalizar_identificador_usuario,
 )
 from utils._database import get_db
 from utils._datasources import carregar_base_producao as carregar_base_producao_fonte
+from utils._passwords import gerar_hash_senha, listar_contas_com_senha_legada
+from utils._periods import (
+    TODOS,
+    Periodo,
+    filtrar_periodo,
+    limites_periodo,
+)
 
 # ====================================================
 # 1. CONFIGURAÇÃO DA PÁGINA
@@ -80,6 +103,7 @@ try:
         aplicar_estilo,
         aplicar_tema_claro,
         injetar_css_menu_nomes,
+        kpi_card_html,
         render_hero_totale_1,
         render_insight,
         render_section_header,
@@ -461,7 +485,7 @@ def criar_dataframe_completo(
                 merged[col_orig] = merged[col_orig].fillna(merged[col])
             else:
                 merged[col_orig] = merged[col]
-            merged.drop(columns=[col], inplace=True)
+            merged = merged.drop(columns=[col])
     return merged
 
 
@@ -475,17 +499,7 @@ META_PRINCIPAL = 400.00
 class Utilitarios:
     @staticmethod
     def buscar_coluna(df: pd.DataFrame, palavras_chave: list[str]) -> str | None:
-        cols_upper = {str(c).upper().strip(): str(c) for c in df.columns}
-        for palavra in palavras_chave:
-            key = palavra.upper().strip()
-            if key in cols_upper:
-                return cols_upper[key]
-        for palavra in palavras_chave:
-            key = palavra.upper().strip()
-            for col_up, col_real in cols_upper.items():
-                if key in col_up:
-                    return col_real
-        return None
+        return buscar_coluna_admin(df, palavras_chave)
 
     @staticmethod
     def formatar_numero(v: float, casas: int = 2) -> str:
@@ -503,19 +517,7 @@ class Utilitarios:
 
     @staticmethod
     def normalizar_pontos(series: pd.Series) -> pd.Series:
-        if series is None or series.empty:
-            return pd.Series(dtype=float)
-        if pd.api.types.is_numeric_dtype(series):
-            return series.fillna(0.0).astype(float)
-        s = series.astype(str).str.strip().str.replace(r"[^\d.,\-]", "", regex=True)
-        has_dot_and_comma = s.str.contains(r"\.") & s.str.contains(",")
-        has_only_comma = s.str.contains(",") & ~s.str.contains(r"\.")
-        s = s.where(
-            ~has_dot_and_comma,
-            s.str.replace(".", "", regex=False).str.replace(",", ".", regex=False),
-        )
-        s = s.where(~has_only_comma, s.str.replace(",", ".", regex=False))
-        return pd.to_numeric(s, errors="coerce").fillna(0.0).astype(float)
+        return normalizar_pontos_admin(series)
 
     @staticmethod
     def converter_data(series: pd.Series) -> pd.Series:
@@ -604,177 +606,6 @@ class Utilitarios:
         return output.getvalue()
 
 
-class Configuracoes:
-    VAZIOS: ClassVar[set[str]] = {"", "NAN", "NAT", "NONE", "NULL", "-", "N/A"}
-
-
-class ProcessadorDeDados:
-    @staticmethod
-    def _normalizar(serie: pd.Series) -> pd.Series:
-        s = serie.fillna("").astype(str).str.strip().str.upper()
-        return s.where(~s.isin(Configuracoes.VAZIOS), "")
-
-    @staticmethod
-    def tratar_planos(df: pd.DataFrame) -> pd.DataFrame:
-        if not {"PLANO TV", "PLANO INTERNET"}.issubset(df.columns):
-            df["QTDE_CONSULTIVO"] = 0
-            df["TIPO SERVIÇO"] = "Sem Tipo"
-            return df
-
-        internet_bruta = df["PLANO INTERNET"].astype(str).str.strip()
-        partes = internet_bruta.str.split(".", n=1, expand=True)
-        internet_limpa = ProcessadorDeDados._normalizar(partes[0])
-        tv_embutida = (
-            ProcessadorDeDados._normalizar(partes[1])
-            if partes.shape[1] > 1
-            else pd.Series("", index=df.index, dtype=str)
-        )
-        tv_original = ProcessadorDeDados._normalizar(df["PLANO TV"]).replace(
-            "SERVIÇOS AVANÇADOS", "CLARO TV+ BOX"
-        )
-        tv_final = pd.Series(
-            np.where(tv_original != "", tv_original, tv_embutida),
-            index=df.index,
-            dtype=str,
-        )
-        tem_tv = tv_final != ""
-        tem_net = internet_limpa != ""
-        df["QTDE_CONSULTIVO"] = tem_tv.astype(int) + tem_net.astype(int)
-        cond = [tem_tv & tem_net, tem_tv & ~tem_net, ~tem_tv & tem_net]
-        opts = [tv_final + " & " + internet_limpa, tv_final, internet_limpa]
-        df["TIPO SERVIÇO"] = np.select(cond, opts, default="Sem Tipo")
-        df["PLANO TV"] = tv_final
-        df["PLANO INTERNET"] = internet_limpa
-        return df
-
-    @staticmethod
-    def processar_quantidades(cons: pd.DataFrame) -> pd.DataFrame:
-        col_obs = Utilitarios.buscar_coluna(
-            cons, ["OBSERVACAO", "OBSERVAÇÃO", "OBS", "OBSERVACOES", "OBSERVAÇÕES"]
-        )
-        if col_obs and col_obs in cons.columns:
-            cons["LISTA_PRODUTOS"] = (
-                cons[col_obs].fillna("").astype(str).str.findall(r"\b\d{9,12}\b")
-            )
-            cons["QTDE_PRODUTOS"] = cons["LISTA_PRODUTOS"].str.len()
-        else:
-            cons["LISTA_PRODUTOS"] = [[] for _ in range(len(cons))]
-            cons["QTDE_PRODUTOS"] = 0
-
-        tipo_servico = (
-            cons.get("TIPO SERVIÇO", pd.Series("", index=cons.index))
-            .fillna("")
-            .astype(str)
-        )
-        qtde_prod = cons["QTDE_PRODUTOS"].fillna(0).astype(int)
-        is_combinado = tipo_servico.str.contains("&", case=False, regex=False)
-        tem_tv = tipo_servico.str.contains("TV", case=False, regex=False)
-        tem_virtua = tipo_servico.str.contains(r"MEGA|GIGA", case=False, regex=True)
-
-        cons["QTDE_TV"] = np.where(
-            is_combinado, tem_tv.astype(int), tem_tv.astype(int) * qtde_prod
-        )
-        cons["QTDE_VIRTUA"] = np.where(
-            is_combinado, tem_virtua.astype(int), tem_virtua.astype(int) * qtde_prod
-        )
-        cons["QTDE_MESH"] = (qtde_prod - cons["QTDE_TV"] - cons["QTDE_VIRTUA"]).clip(
-            lower=0
-        )
-        return cons
-
-    @staticmethod
-    def processar_completo(df: pd.DataFrame) -> pd.DataFrame:
-        if df is None or df.empty:
-            return df
-        df_out = df.copy()
-        df_out = ProcessadorDeDados.tratar_planos(df_out)
-        df_out = ProcessadorDeDados.processar_quantidades(df_out)
-        return df_out
-
-
-class ProcessamentoAdmin:
-    @staticmethod
-    def construir_ranking(
-        df: pd.DataFrame,
-        col_tec: str,
-        col_pontos: str,
-        dias_brutos: int,
-        dias_seguros: int,
-        dias_passados: int,
-        col_equipe: str | None = None,
-        col_supervisor: str | None = None,
-        col_origem: str | None = None,
-    ) -> pd.DataFrame:
-        group_cols = [col_tec]
-        if col_equipe and col_equipe in df.columns and col_equipe not in group_cols:
-            group_cols.append(col_equipe)
-        if (
-            col_supervisor
-            and col_supervisor in df.columns
-            and col_supervisor not in group_cols
-        ):
-            group_cols.append(col_supervisor)
-
-        base = (
-            df.groupby(group_cols, dropna=False)[col_pontos]
-            .sum()
-            .reset_index()
-            .rename(columns={col_pontos: "Total Pontos"})
-            .sort_values("Total Pontos", ascending=False)
-            .reset_index(drop=True)
-        )
-        base.insert(0, "Posição", range(1, len(base) + 1))
-
-        if col_origem and col_origem in df.columns:
-            is_prod = (
-                df[col_origem].astype(str).str.upper().str.contains("PROD", na=False)
-            )
-            os_count = df[is_prod].groupby(col_tec).size().reset_index(name="Qtd O.S.")
-        else:
-            os_count = df.groupby(col_tec).size().reset_index(name="Qtd O.S.")
-
-        base = base.merge(os_count, on=col_tec, how="left").fillna({"Qtd O.S.": 0})
-
-        if "Dias Trab Tecnico" in df.columns:
-            dias_trab = (
-                df.groupby(col_tec)["Dias Trab Tecnico"]
-                .max()
-                .fillna(dias_passados)
-                .astype(int)
-            )
-        else:
-            dias_trab = pd.Series(dias_passados, index=df[col_tec].unique())
-        dias_trab = dias_trab.replace(0, 1)
-        base["Dias Trab"] = (
-            base[col_tec].map(dias_trab).fillna(dias_passados).astype(int)
-        )
-        base["Média/Dia"] = base["Total Pontos"] / base["Dias Trab"]
-        base["Média/O.S."] = base["Total Pontos"] / base["Qtd O.S."].replace(0, 1)
-        base["Projeção"] = base["Total Pontos"] + (base["Média/Dia"] * dias_brutos)
-        return base
-
-    @staticmethod
-    def resumo_equipes(
-        df_ranking: pd.DataFrame, col_equipe: str
-    ) -> pd.DataFrame | None:
-        if col_equipe not in df_ranking.columns:
-            return None
-        return (
-            df_ranking.groupby(col_equipe)
-            .agg(
-                Técnicos=("Posição", "count"),
-                **{
-                    "Total Pontos": ("Total Pontos", "sum"),
-                    "Média Pontos": ("Total Pontos", "mean"),
-                    "Projeção Média": ("Projeção", "mean"),
-                    "Qtd O.S. Total": ("Qtd O.S.", "sum"),
-                },
-            )
-            .sort_values("Total Pontos", ascending=False)
-            .reset_index()
-        )
-
-
 # ====================================================
 # 8. COMPONENTES VISUAIS
 # ====================================================
@@ -832,24 +663,15 @@ def _card(
     icone: str = "",
     tooltip: str = "",
 ) -> str:
-    c = _TEMAS_CARD.get(tema, _TEMAS_CARD["azul"])
-    sub_color = "#94A3B8" if tema == "escuro" else "#64748B"
-    tip = f'<div class="tooltip-premium">{tooltip}</div>' if tooltip else ""
-    return textwrap.dedent(
-        f"""
-    <div class="card-admin" style="background:{c['fundo']};padding:20px;border-radius:10px;
-         border-left:5px solid {c['borda']};box-shadow:0 4px 6px rgba(0,0,0,0.05);
-         height:100%;display:flex;flex-direction:column;justify-content:center;
-         transition:transform 0.2s,box-shadow 0.2s;"
-         onmouseover="this.style.transform='translateY(-3px)';this.style.boxShadow='0 8px 15px rgba(0,0,0,0.1)';"
-         onmouseout="this.style.transform='translateY(0)';this.style.boxShadow='0 4px 6px rgba(0,0,0,0.05)';">
-        <p style="margin:0;font-size:13px;color:{c['titulo']};font-weight:700;">{icone} {titulo}</p>
-        <h2 style="margin:5px 0 0;color:{c['texto']};font-weight:900;font-size:30px;">{valor}</h2>
-        <p style="margin:5px 0 0;font-size:11px;color:{sub_color};font-weight:600;">{sub}</p>
-        {tip}
-    </div>
-        """
-    ).strip()
+    return kpi_card_html(
+        titulo,
+        valor,
+        sub,
+        tema,
+        colorida=True,
+        icone=icone,
+        tooltip=tooltip,
+    )
 
 
 # ====================================================
@@ -878,257 +700,155 @@ loader.markdown(
     unsafe_allow_html=True,
 )
 
-df_prod = carregar_base_producao()
-df_ativos = carregar_lista_ativos()
-df_consultivo_raw = carregar_base_consultivo()
-df_prod_mes_anterior = carregar_base_competencia_historica(
-    get_producao_mes_anterior_spreadsheet_id()
-)
-df_prod_dois_meses_atras = carregar_base_competencia_historica(
-    get_producao_dois_meses_atras_spreadsheet_id()
-)
+fontes_admin = [
+    carregar_fonte_segura("Produção atual", carregar_base_producao),
+    carregar_fonte_segura("Lista de ativos", carregar_lista_ativos),
+    carregar_fonte_segura("Consultivos", carregar_base_consultivo),
+    carregar_fonte_segura(
+        "Produção do mês anterior",
+        lambda: carregar_base_competencia_historica(
+            get_producao_mes_anterior_spreadsheet_id()
+        ),
+    ),
+    carregar_fonte_segura(
+        "Produção de dois meses atrás",
+        lambda: carregar_base_competencia_historica(
+            get_producao_dois_meses_atras_spreadsheet_id()
+        ),
+    ),
+]
+(df_prod, df_ativos, df_consultivo_raw, df_prod_mes_anterior, df_prod_dois_meses_atras) = [
+    fonte.dados for fonte in fontes_admin
+]
 loader.empty()
 
-if df_prod.empty:
-    render_insight(
-        "Base de produção indisponível. Verifique o compartilhamento da planilha.",
-        "critico",
-    )
-    st.stop()
+# Se o enriquecimento falhar, mantém a base original e sinaliza a perda dos
+# dados auxiliares em vez de derrubar todas as abas.
+resultado_raw = carregar_fonte_segura(
+    "Consolidação de produção com ativos",
+    lambda: criar_dataframe_completo(df_prod, df_ativos),
+)
+if not df_prod.empty:
+    fontes_admin.append(resultado_raw)
+df_raw = resultado_raw.dados
+if resultado_raw.erro and not df_prod.empty:
+    df_raw = df_prod.copy()
 
-df_raw = criar_dataframe_completo(df_prod, df_ativos)
-df_raw_mes_anterior = (
-    criar_dataframe_completo(df_prod_mes_anterior, df_ativos)
-    if not df_prod_mes_anterior.empty else pd.DataFrame()
+resultado_mes_anterior = carregar_fonte_segura(
+    "Consolidação do mês anterior",
+    lambda: criar_dataframe_completo(df_prod_mes_anterior, df_ativos),
 )
-df_raw_dois_meses_atras = (
-    criar_dataframe_completo(df_prod_dois_meses_atras, df_ativos)
-    if not df_prod_dois_meses_atras.empty else pd.DataFrame()
+resultado_dois_meses = carregar_fonte_segura(
+    "Consolidação de dois meses atrás",
+    lambda: criar_dataframe_completo(df_prod_dois_meses_atras, df_ativos),
 )
+df_raw_mes_anterior = resultado_mes_anterior.dados
+df_raw_dois_meses_atras = resultado_dois_meses.dados
+if not df_prod_mes_anterior.empty:
+    fontes_admin.append(resultado_mes_anterior)
+    if resultado_mes_anterior.erro:
+        df_raw_mes_anterior = df_prod_mes_anterior.copy()
+if not df_prod_dois_meses_atras.empty:
+    fontes_admin.append(resultado_dois_meses)
+    if resultado_dois_meses.erro:
+        df_raw_dois_meses_atras = df_prod_dois_meses_atras.copy()
+
 if not df_consultivo_raw.empty and not df_ativos.empty:
-    df_consultivo_raw = criar_dataframe_completo(df_consultivo_raw, df_ativos)
+    resultado_consultivo = carregar_fonte_segura(
+        "Consolidação de consultivos com ativos",
+        lambda: criar_dataframe_completo(df_consultivo_raw, df_ativos),
+    )
+    fontes_admin.append(resultado_consultivo)
+    if not resultado_consultivo.erro:
+        df_consultivo_raw = resultado_consultivo.dados
 
-col_tec = Utilitarios.buscar_coluna(
-    df_raw,
-    [
-        "LOGIN NETSALES",
-        "LOGIN_NETSALES",
-        "NETSALES",
-        "NOME EQUIPE",
-        "NOME_EQUIPE",
-        "NOME TÉCNICO",
-        "NOME_TECNICO",
-        "TECNICO",
-        "TÉCNICO",
-        "NOME",
-        "COLABORADOR",
-        "VENDEDOR",
-        "LOGIN",
-        "USUARIO",
-        "USER",
-        "MATRICULA",
-    ],
+resultado_producao_prep = processar_fonte_segura(
+    "Pré-processamento de produção",
+    lambda: preparar_producao_admin(df_raw),
+    ProducaoPreparada(pd.DataFrame(), {}),
 )
-col_pontos = Utilitarios.buscar_coluna(
-    df_raw, ["PONTOS", "PONTO", "PTS", "PONTUACAO", "PREVIA"]
-)
-col_data = Utilitarios.buscar_coluna(
-    df_raw, ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"]
-)
-col_equipe = Utilitarios.buscar_coluna(
-    df_raw, ["EQUIPE", "NOME EQUIPE", "NOME_EQUIPE", "EQUIPE TÉCNICA"]
-)
-col_supervisor = Utilitarios.buscar_coluna(
-    df_raw, ["SUPERVISOR", "SUPERVISOR EQUIPE", "GESTOR"]
-)
-col_origem = Utilitarios.buscar_coluna(
-    df_raw, ["ORIGEM", "TIPO", "SISTEMA", "FONTE", "TIPO_OS"]
-)
-col_projeto = Utilitarios.buscar_coluna(df_raw, ["PROJETO", "CAMPANHA", "OPERAÇÃO"])
+preparacao_producao = resultado_producao_prep.valor
+df_raw = preparacao_producao.dados
+colunas_producao = preparacao_producao.colunas
+col_tec = colunas_producao.get("tec")
+col_pontos = colunas_producao.get("pontos")
+col_data = colunas_producao.get("data")
+col_equipe = colunas_producao.get("equipe")
+col_supervisor = colunas_producao.get("supervisor")
+col_origem = colunas_producao.get("origem")
+col_projeto = colunas_producao.get("projeto")
 
-if not col_tec:
-    st.error("🚨 Coluna de técnico não identificada na base de dados.")
-    st.info(f"**Colunas detectadas:** \n\n {', '.join(df_raw.columns.tolist())}")
-    st.stop()
-if not col_pontos:
-    st.error("🚨 Coluna de pontos não identificada na base de dados.")
-    st.stop()
+producao_disponivel = not df_raw.empty and bool(col_tec and col_pontos)
+if not producao_disponivel:
+    render_insight(
+        "A base de Produção está indisponível ou não possui as colunas de técnico "
+        "e pontos. As abas de Produção ficam pausadas; Consultivo e Logins continuam "
+        "disponíveis com os dados que puderam ser carregados.",
+        "alerta",
+    )
 
-if col_tec:
-    df_raw[col_tec] = df_raw[col_tec].astype(str).str.strip()
-if col_equipe and col_equipe in df_raw.columns:
-    df_raw[col_equipe] = df_raw[col_equipe].astype(str).str.strip()
-if col_supervisor and col_supervisor in df_raw.columns:
-    df_raw[col_supervisor] = df_raw[col_supervisor].astype(str).str.strip()
-if col_projeto and col_projeto in df_raw.columns:
-    df_raw[col_projeto] = df_raw[col_projeto].astype(str).str.strip()
-if col_origem and col_origem in df_raw.columns:
-    df_raw[col_origem] = df_raw[col_origem].astype(str).str.strip()
-
-df_raw[col_pontos] = Utilitarios.normalizar_pontos(df_raw[col_pontos])
-if col_data:
-    df_raw[col_data] = Utilitarios.converter_data(df_raw[col_data]).dt.date
-
-# Janela rolling de três meses para relatórios históricos (mês atual + 2 anteriores).
+# Janela rolling de três meses: recorte próprio, sem usar o filtro global.
 _inicio_historico_admin = (pd.Timestamp.today().to_period("M") - 2).start_time.normalize()
 _fim_historico_admin = pd.Timestamp.today().normalize()
-_partes_historico_admin: list[pd.DataFrame] = []
-for _fonte_admin in (df_raw, df_raw_mes_anterior, df_raw_dois_meses_atras):
-    if _fonte_admin is None or _fonte_admin.empty:
-        continue
-    _c_tec = col_tec if col_tec in _fonte_admin.columns else Utilitarios.buscar_coluna(
-        _fonte_admin, ["LOGIN NETSALES", "NOME EQUIPE", "NOME TÉCNICO", "TECNICO", "TÉCNICO", "NOME", "COLABORADOR", "LOGIN", "USER"]
-    )
-    _c_data = col_data if col_data in _fonte_admin.columns else Utilitarios.buscar_coluna(
-        _fonte_admin, ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"]
-    )
-    _c_pts = col_pontos if col_pontos in _fonte_admin.columns else Utilitarios.buscar_coluna(
-        _fonte_admin, ["PONTOS", "PONTO", "PTS", "PONTUACAO", "PREVIA"]
-    )
-    _c_eq = col_equipe if col_equipe and col_equipe in _fonte_admin.columns else Utilitarios.buscar_coluna(
-        _fonte_admin, ["EQUIPE", "NOME EQUIPE", "NOME_EQUIPE", "EQUIPE TÉCNICA"]
-    )
-    if not _c_tec or not _c_data or not _c_pts:
-        continue
-    _parte = pd.DataFrame({
-        "Técnico": _fonte_admin[_c_tec].astype(str).str.strip(),
-        "Data": pd.to_datetime(Utilitarios.converter_data(_fonte_admin[_c_data]), errors="coerce"),
-        "Pontos": Utilitarios.normalizar_pontos(_fonte_admin[_c_pts]),
-        "Equipe": _fonte_admin[_c_eq].astype(str).str.strip() if _c_eq else "Sem equipe",
-    }).dropna(subset=["Data"])
-    _parte = _parte[_parte["Data"].between(_inicio_historico_admin, _fim_historico_admin)]
-    if not _parte.empty:
-        _partes_historico_admin.append(_parte)
-df_historico_admin = (
-    pd.concat(_partes_historico_admin, ignore_index=True)
-    if _partes_historico_admin else pd.DataFrame(columns=["Técnico", "Data", "Pontos", "Equipe"])
+_colunas_historico_vazio = pd.DataFrame(
+    columns=["Técnico", "Data", "Pontos", "Equipe"]
 )
+resultado_historico = processar_fonte_segura(
+    "Processamento do histórico",
+    lambda: montar_historico_admin(
+        [df_raw, df_raw_mes_anterior, df_raw_dois_meses_atras],
+        _inicio_historico_admin,
+        _fim_historico_admin,
+    ),
+    _colunas_historico_vazio,
+)
+df_historico_admin = resultado_historico.valor
 
 # ====================================================
 # 10. PRÉ-PROCESSAMENTO CONSULTIVO
 # ====================================================
-df_cons_prep = pd.DataFrame()
-col_cons_data = None
-col_cons_tec = None
-col_cons_nome = None
-col_cons_produto = None
-col_cons_qtd = None
-col_cons_valor = None
-col_cons_supervisor = None
-col_cons_status = None
-col_cons_base = None
-col_cons_projeto = None
+resultado_consultivo_prep = processar_fonte_segura(
+    "Pré-processamento de consultivos",
+    lambda: preparar_consultivo(df_consultivo_raw),
+    ConsultivoPreparado(pd.DataFrame(), {}),
+)
+preparacao_consultivo = resultado_consultivo_prep.valor
+df_cons_prep = preparacao_consultivo.dados
+colunas_consultivo = preparacao_consultivo.colunas
+col_cons_data = colunas_consultivo.get("data")
+col_cons_tec = colunas_consultivo.get("tec")
+col_cons_nome = colunas_consultivo.get("nome")
+col_cons_produto = colunas_consultivo.get("produto")
+col_cons_qtd = colunas_consultivo.get("qtd")
+col_cons_valor = colunas_consultivo.get("valor")
+col_cons_supervisor = colunas_consultivo.get("supervisor")
+col_cons_status = colunas_consultivo.get("status")
+col_cons_base = colunas_consultivo.get("base")
+col_cons_projeto = colunas_consultivo.get("projeto")
 
-if df_consultivo_raw is not None and not df_consultivo_raw.empty:
-    df_cons_prep = df_consultivo_raw.copy()
-
-    col_cons_tec = Utilitarios.buscar_coluna(
-        df_cons_prep,
-        [
-            "LOGIN NETSALES",
-            "LOGIN_NETSALES",
-            "NETSALES",
-            "LOGIN",
-            "USUARIO",
-            "MATRICULA",
-        ],
-    )
-    if not col_cons_tec:
-        col_cons_tec = Utilitarios.buscar_coluna(
-            df_cons_prep,
-            ["TÉCNICO", "TECNICO", "VENDEDOR", "COLABORADOR", "NOME"],
-        )
-    col_cons_nome = Utilitarios.buscar_coluna(
-        df_cons_prep,
-        [
-            "NOME TÉCNICO",
-            "NOME_TECNICO",
-            "NOME TECNICO",
-            "TÉCNICO",
-            "TECNICO",
-            "NOME COLABORADOR",
-            "COLABORADOR",
-            "NOME VENDEDOR",
-            "VENDEDOR",
-            "NOME",
-        ],
-    )
-    if col_cons_nome and col_cons_nome == col_cons_tec:
-        col_cons_nome = None
-
-    col_cons_data = Utilitarios.buscar_coluna(
-        df_cons_prep,
-        [
-            "DATA",
-            "DATA VENDA",
-            "DATA_VENDA",
-            "DATA CONSULTIVO",
-            "DATA_CONSULTIVO",
-            "DT",
-        ],
-    )
-    col_cons_produto = Utilitarios.buscar_coluna(
-        df_cons_prep,
-        ["PRODUTO", "PRODUTOS", "ITEM", "SERVIÇO", "SERVICO", "OFERTA", "SKU"],
-    )
-    col_cons_qtd = Utilitarios.buscar_coluna(
-        df_cons_prep, ["QUANTIDADE", "QTD", "QTDE", "QUANT"]
-    )
-    col_cons_valor = Utilitarios.buscar_coluna(
-        df_cons_prep,
-        ["VALOR", "VLR", "PREÇO", "PRECO", "RECEITA", "TICKET", "TOTAL"],
-    )
-    col_cons_supervisor = Utilitarios.buscar_coluna(
-        df_cons_prep, ["SUPERVISOR", "GESTOR", "COORDENADOR"]
-    )
-    col_cons_status = Utilitarios.buscar_coluna(
-        df_cons_prep, ["STATUS", "SITUAÇÃO", "SITUACAO", "RESULTADO"]
-    )
-    col_cons_base = Utilitarios.buscar_coluna(df_cons_prep, ["BASE"])
-    col_cons_projeto = Utilitarios.buscar_coluna(
-        df_cons_prep, ["PROJETO", "CAMPANHA", "OPERAÇÃO"]
-    )
-
-    if col_cons_data:
-        df_cons_prep[col_cons_data] = Utilitarios.converter_data(
-            df_cons_prep[col_cons_data]
-        ).dt.date
-    if col_cons_tec:
-        df_cons_prep[col_cons_tec] = df_cons_prep[col_cons_tec].astype(str).str.strip()
-    if col_cons_nome:
-        df_cons_prep[col_cons_nome] = (
-            df_cons_prep[col_cons_nome].astype(str).str.strip().str.title()
-        )
-    if col_cons_produto:
-        df_cons_prep[col_cons_produto] = (
-            df_cons_prep[col_cons_produto].astype(str).str.strip().str.upper()
-        )
-    if col_cons_supervisor:
-        df_cons_prep[col_cons_supervisor] = (
-            df_cons_prep[col_cons_supervisor].astype(str).str.strip()
-        )
-    if col_cons_status:
-        df_cons_prep[col_cons_status] = (
-            df_cons_prep[col_cons_status].astype(str).str.strip().str.upper()
-        )
-    if col_cons_qtd:
-        df_cons_prep[col_cons_qtd] = Utilitarios.normalizar_pontos(
-            df_cons_prep[col_cons_qtd]
-        )
-    if col_cons_valor:
-        df_cons_prep[col_cons_valor] = Utilitarios.normalizar_pontos(
-            df_cons_prep[col_cons_valor]
-        )
-    if col_cons_base:
-        df_cons_prep[col_cons_base] = (
-            df_cons_prep[col_cons_base].astype(str).str.strip().str.upper()
-        )
-    if col_cons_projeto:
-        df_cons_prep[col_cons_projeto] = (
-            df_cons_prep[col_cons_projeto].astype(str).str.strip().str.upper()
+for resultado_processamento in (
+    resultado_producao_prep,
+    resultado_historico,
+    resultado_consultivo_prep,
+):
+    if resultado_processamento.erro:
+        fontes_admin.append(
+            ResultadoFonte(
+                resultado_processamento.nome,
+                pd.DataFrame(),
+                resultado_processamento.erro,
+            )
         )
 
-    df_cons_prep = ProcessadorDeDados.processar_completo(df_cons_prep)
+if any(fonte.erro for fonte in fontes_admin):
+    with st.expander("⚠️ Status das fontes de dados", expanded=True):
+        for fonte in fontes_admin:
+            if fonte.erro:
+                st.warning(f"**{fonte.nome}:** {fonte.erro}")
+        st.caption(
+            "As fontes disponíveis continuam sendo exibidas. "
+            "Uma falha não apaga nem altera os dados das demais fontes."
+        )
 
 
 # ====================================================
@@ -1140,207 +860,225 @@ placeholder_visao_geral = st.container()
 st.divider()
 
 # ── 🎯 FILTROS GLOBAIS UNIFICADOS (Produção & Consultivo) ──
+limites_prod_admin = (
+    limites_periodo(df_raw, col_data) if producao_disponivel else None
+)
+limites_cons_admin = limites_periodo(df_cons_prep, col_cons_data)
+if limites_prod_admin is not None:
+    min_d, max_dados = limites_prod_admin
+    max_d = max(max_dados, datetime.date.today())
+elif limites_cons_admin is not None:
+    min_d, max_d = limites_cons_admin
+    st.caption(
+        "O período está ancorado na base de Consultivos porque Produção está indisponível."
+    )
+else:
+    max_d = datetime.date.today()
+    min_d = max_d - timedelta(days=30)
+    st.caption("Nenhuma fonte possui datas válidas; o filtro temporal está limitado.")
+
 with st.container(border=True):
     render_section_header("🎯", "Filtros Globais")
-    f1, f2, f3, f4 = st.columns([1, 1, 1.2, 1])
-
-    # 1. Determinação de limites temporais baseados na Produção (Âncora temporal)
-    max_d = datetime.date.today()
-    min_d = max_d - timedelta(days=30)  # Limite padrão seguro caso esteja vazia
-
-    if col_data and not df_raw[col_data].dropna().empty:
-        min_d = df_raw[col_data].dropna().min()
-        max_d = max(df_raw[col_data].dropna().max(), datetime.date.today())
-
-    with f1:
-        d_ini = st.date_input(
-            "📅 De",
-            value=min_d,
-            min_value=min_d,
-            max_value=max_d,
-            format="DD/MM/YYYY",
-            key="filtro_data_ini",
-        )
-    with f2:
-        d_fim = st.date_input(
-            "📅 Até",
-            value=max_d,
-            min_value=min_d,
-            max_value=max_d,
-            format="DD/MM/YYYY",
-            key="filtro_data_fim",
-        )
-
-    with f3:
-        projeto_sel = "Todos"
-        if col_projeto and col_projeto in df_raw.columns:
-            projetos = sorted(df_raw[col_projeto].dropna().unique().tolist())
-            opcoes_projetos = ["Todos", *projetos]
-            target_proj = "NET-ABCDM"
-            index_padrao = 0
-            for idx, op in enumerate(opcoes_projetos):
-                if str(op).strip().upper() == target_proj:
-                    index_padrao = idx
-                    break
-            projeto_sel = st.selectbox(
-                "📁 Projetos",
-                opcoes_projetos,
-                index=index_padrao,
-                key="filtro_projeto",
-            )
-
-    with f4:
-        quick = st.selectbox(
-            "⚡ Atalho",
-            ["Todos", "Hoje", "Últimos 7 dias", "Mês Atual"],
-            key="filtro_atalho",
-        )
-
-    # 3. Inicialização das Máscaras Booleanas de Filtragem
-    mask_prod = pd.Series(True, index=df_raw.index)
-    mask_cons = (
-        pd.Series(True, index=df_cons_prep.index) if not df_cons_prep.empty else None
+    periodo_admin = render_filtro_periodo(
+        "admin_periodo",
+        min_d,
+        max_d,
+        prefixo_query="admin",
+        valor_inicial=Periodo(min_d, max_d, TODOS),
+        incluir_todos=True,
     )
-
-    # 4. Aplicação de Período Manual
-    if d_ini <= d_fim:
-        if col_data:
-            mask_prod &= (df_raw[col_data] >= d_ini) & (df_raw[col_data] <= d_fim)
-        if mask_cons is not None and col_cons_data:
-            mask_cons &= (df_cons_prep[col_cons_data] >= d_ini) & (
-                df_cons_prep[col_cons_data] <= d_fim
+    projeto_sel = TODOS
+    if col_projeto and col_projeto in df_raw.columns:
+        projetos = sorted(
+            str(valor)
+            for valor in df_raw[col_projeto].dropna().unique().tolist()
+            if str(valor).strip()
+        )
+        opcoes_projetos = [TODOS, *projetos]
+        chave_projeto = "admin_filtro_projeto"
+        projeto_query = str(ler_filtro_query("admin_projeto", ""))
+        if projeto_query in opcoes_projetos:
+            st.session_state[chave_projeto] = projeto_query
+        elif chave_projeto not in st.session_state:
+            st.session_state[chave_projeto] = next(
+                (
+                    opcao
+                    for opcao in opcoes_projetos
+                    if opcao.strip().upper() == "NET-ABCDM"
+                ),
+                TODOS,
             )
-    else:
-        render_insight("Data inicial não pode ser posterior à data final.", "alerta")
+        if st.session_state[chave_projeto] not in opcoes_projetos:
+            st.session_state[chave_projeto] = TODOS
 
-    # 5. Aplicação de Atalhos Rápidos (Sincronização entre as bases)
-    if quick != "Todos":
-        if quick == "Hoje":
-            d_ref_ini, d_ref_fim = max_d, max_d
-        elif quick == "Últimos 7 dias":
-            d_ref_ini, d_ref_fim = max_d - timedelta(days=6), max_d
-        elif quick == "Mês Atual":
-            d_ref_ini, d_ref_fim = max_d.replace(day=1), max_d
-
-        if col_data:
-            mask_prod &= (df_raw[col_data] >= d_ref_ini) & (
-                df_raw[col_data] <= d_ref_fim
-            )
-        if mask_cons is not None and col_cons_data:
-            mask_cons &= (df_cons_prep[col_cons_data] >= d_ref_ini) & (
-                df_cons_prep[col_cons_data] <= d_ref_fim
+        def ao_mudar_projeto() -> None:
+            gravar_filtro_query(
+                "admin_projeto", st.session_state[chave_projeto]
             )
 
-    # 6. Aplicação de Projeto
-    if projeto_sel != "Todos":
-        if col_projeto:
-            mask_prod &= df_raw[col_projeto] == projeto_sel
-        if mask_cons is not None and col_cons_projeto:
-            mask_cons &= (
-                df_cons_prep[col_cons_projeto].astype(str).str.upper()
-                == str(projeto_sel).upper()
-            )
+        projeto_sel = st.selectbox(
+            "📁 Projetos",
+            opcoes_projetos,
+            key=chave_projeto,
+            on_change=ao_mudar_projeto,
+        )
+        gravar_filtro_query("admin_projeto", projeto_sel)
 
 # ── APLICAÇÃO FINAL E CRIAÇÃO DAS BASES FILTRADAS ──
-df_filtered = df_raw[mask_prod].copy()
+try:
+    df_filtered = (
+        filtrar_periodo(
+            df_raw, col_data, periodo_admin.inicio, periodo_admin.fim
+        )
+        if producao_disponivel
+        else df_raw.copy()
+    )
+except ValueError:
+    df_filtered = df_raw.iloc[0:0].copy()
+    render_insight(
+        "Produção não possui data válida; seu recorte temporal fica indisponível.",
+        "alerta",
+    )
 
-df_cons_filtered = pd.DataFrame()
-if mask_cons is not None:
-    df_cons_filtered = df_cons_prep[mask_cons].copy()
+if projeto_sel != TODOS and col_projeto and col_projeto in df_filtered.columns:
+    df_filtered = df_filtered[
+        df_filtered[col_projeto].astype(str).str.strip().str.upper()
+        == str(projeto_sel).strip().upper()
+    ].copy()
 
-# Interrupção de segurança caso a Produção retorne vazia
-if df_filtered.empty:
+if df_cons_prep.empty:
+    df_cons_filtered = pd.DataFrame()
+elif col_cons_data:
+    try:
+        df_cons_filtered = filtrar_periodo(
+            df_cons_prep,
+            col_cons_data,
+            periodo_admin.inicio,
+            periodo_admin.fim,
+        )
+    except ValueError:
+        df_cons_filtered = pd.DataFrame()
+else:
+    df_cons_filtered = df_cons_prep.copy()
+    st.caption(
+        "Consultivos não possui data válida: o recorte temporal não foi aplicado a essa fonte."
+    )
+
+if (
+    projeto_sel != TODOS
+    and col_cons_projeto
+    and col_cons_projeto in df_cons_filtered.columns
+):
+    df_cons_filtered = df_cons_filtered[
+        df_cons_filtered[col_cons_projeto].astype(str).str.strip().str.upper()
+        == str(projeto_sel).strip().upper()
+    ].copy()
+
+producao_tem_dados = producao_disponivel and not df_filtered.empty
+if not producao_tem_dados:
     with placeholder_visao_geral:
-        st.info("💡 Nenhum dado de produção encontrado para os filtros selecionados.")
-    st.stop()
+        st.info(
+            "💡 Nenhum dado de Produção disponível para os filtros selecionados. "
+            "As demais fontes continuam visíveis."
+        )
 
 # ── PROCESSAMENTO DE DIAS E MÉTRICAS DA PRODUÇÃO ──
-dias_brutos, dias_seguros, data_ref, dias_passados = Utilitarios.calcular_dias_uteis(
-    df_filtered, col_data
-)
-total_pontos = float(df_filtered[col_pontos].sum())
-total_tecnicos = df_filtered[col_tec].nunique()
-pts_prod, pts_gpon, total_os = 0.0, 0.0, 0
-if col_origem:
-    origem = df_filtered[col_origem].astype(str).str.upper()
-    is_prod = origem.str.contains("PROD", na=False)
-    pts_prod = float(df_filtered.loc[is_prod, col_pontos].sum())
-    pts_gpon = float(df_filtered.loc[~is_prod, col_pontos].sum())
-    total_os = int(is_prod.sum())
-else:
-    pts_gpon = total_pontos
-    total_os = len(df_filtered)
-
+dias_brutos, dias_seguros, dias_passados = 0, 1, 0
+data_ref = periodo_admin.fim
+total_pontos, total_tecnicos, total_os = 0.0, 0, 0
+pts_prod, pts_gpon = 0.0, 0.0
 tec_acima_400, tec_proximo_meta = 0, 0
-if total_tecnicos > 0:
-    pts_por_tec = df_filtered.groupby(col_tec)[col_pontos].sum()
-    tec_acima_400 = int((pts_por_tec >= 400.00).sum())
-    tec_proximo_meta = int(((pts_por_tec >= 275.00) & (pts_por_tec < 300.00)).sum())
+if producao_tem_dados:
+    dias_brutos, dias_seguros, data_ref, dias_passados = Utilitarios.calcular_dias_uteis(
+        df_filtered, col_data
+    )
+    total_pontos = float(df_filtered[col_pontos].sum())
+    total_tecnicos = df_filtered[col_tec].nunique()
+    if col_origem:
+        origem = df_filtered[col_origem].astype(str).str.upper()
+        is_prod = origem.str.contains("PROD", na=False)
+        pts_prod = float(df_filtered.loc[is_prod, col_pontos].sum())
+        pts_gpon = float(df_filtered.loc[~is_prod, col_pontos].sum())
+        total_os = int(is_prod.sum())
+    else:
+        pts_gpon = total_pontos
+        total_os = len(df_filtered)
+
+    if total_tecnicos > 0:
+        pts_por_tec = df_filtered.groupby(col_tec)[col_pontos].sum()
+        tec_acima_400 = int((pts_por_tec >= 400.00).sum())
+        tec_proximo_meta = int(
+            ((pts_por_tec >= 275.00) & (pts_por_tec < 300.00)).sum()
+        )
 
 # ── RENDERIZAÇÃO DA VISÃO GERAL NO PLACEHOLDER (Acima dos Filtros) ──
 with placeholder_visao_geral:
     render_section_header("📊", "Visão Geral da Operação")
 
-    st.markdown(
-        "<p style='color:#012869;font-weight:800;font-size:13px;margin:0 0 8px;letter-spacing:1px;'>🎯 PRODUÇÃO</p>",
-        unsafe_allow_html=True,
-    )
-    k1, k2, k3, k4, k5 = st.columns(5)
-    with k1:
+    if producao_tem_dados:
         st.markdown(
-            _card(
-                "Total de Pontos",
-                Utilitarios.formatar_numero(total_pontos, casas=2),
-                "azul",
-                f"Prod: {Utilitarios.formatar_numero(pts_prod, casas=2)} | Gpon: {Utilitarios.formatar_numero(pts_gpon, casas=2)}",
-                "🎯",
-            ),
+            "<p style='color:#012869;font-weight:800;font-size:13px;margin:0 0 8px;letter-spacing:1px;'>🎯 PRODUÇÃO</p>",
             unsafe_allow_html=True,
         )
-    with k2:
-        st.markdown(
-            _card(
-                "O.S. Realizadas (Prod)",
-                str(total_os),
-                "cinza",
-                "Apenas atendimentos de Produção",
-                "📋",
-            ),
-            unsafe_allow_html=True,
-        )
-    with k3:
-        st.markdown(
-            _card(
-                "Técnicos Ativos",
-                str(total_tecnicos),
-                "verde",
-                f"{dias_passados} dias úteis passados",
-                "👷",
-            ),
-            unsafe_allow_html=True,
-        )
-    with k4:
-        st.markdown(
-            _card(
-                "Elite (≥ 400,00 pts)",
-                f"{tec_acima_400}/{total_tecnicos}",
-                "escuro",
-                "Técnicos que já bateram a meta principal",
-                "🏆",
-            ),
-            unsafe_allow_html=True,
-        )
-    with k5:
-        st.markdown(
-            _card(
-                "Próximo da Meta (275-300)",
-                str(tec_proximo_meta),
-                "vermelho" if tec_proximo_meta > 0 else "verde",
-                f"{(tec_proximo_meta / max(total_tecnicos, 1) * 100):.1f}% da equipe",
-                "⚠️",
-            ),
-            unsafe_allow_html=True,
-        )
+        k1, k2, k3, k4, k5 = st.columns(5)
+        with k1:
+            st.markdown(
+                _card(
+                    "Total de Pontos",
+                    Utilitarios.formatar_numero(total_pontos, casas=2),
+                    "azul",
+                    f"Prod: {Utilitarios.formatar_numero(pts_prod, casas=2)} | Gpon: {Utilitarios.formatar_numero(pts_gpon, casas=2)}",
+                    "🎯",
+                ),
+                unsafe_allow_html=True,
+            )
+        with k2:
+            st.markdown(
+                _card(
+                    "O.S. Realizadas (Prod)",
+                    str(total_os),
+                    "cinza",
+                    "Apenas atendimentos de Produção",
+                    "📋",
+                ),
+                unsafe_allow_html=True,
+            )
+        with k3:
+            st.markdown(
+                _card(
+                    "Técnicos Ativos",
+                    str(total_tecnicos),
+                    "verde",
+                    f"{dias_passados} dias úteis passados",
+                    "👷",
+                ),
+                unsafe_allow_html=True,
+            )
+        with k4:
+            st.markdown(
+                _card(
+                    "Elite (≥ 400,00 pts)",
+                    f"{tec_acima_400}/{total_tecnicos}",
+                    "escuro",
+                    "Técnicos que já bateram a meta principal",
+                    "🏆",
+                ),
+                unsafe_allow_html=True,
+            )
+        with k5:
+            st.markdown(
+                _card(
+                    "Próximo da Meta (275-300)",
+                    str(tec_proximo_meta),
+                    "vermelho" if tec_proximo_meta > 0 else "verde",
+                    f"{(tec_proximo_meta / max(total_tecnicos, 1) * 100):.1f}% da equipe",
+                    "⚠️",
+                ),
+                unsafe_allow_html=True,
+            )
+
+    else:
+        st.caption("Os KPIs de Produção ficam indisponíveis para este recorte/fonte.")
 
     st.write("")
     st.markdown(
@@ -1446,28 +1184,31 @@ with placeholder_visao_geral:
                     unsafe_allow_html=True,
                 )
 
-# ── Gerar ranking base global para as abas subsequentes ──
-df_ranking = ProcessamentoAdmin.construir_ranking(
-    df_filtered,
-    col_tec,
-    col_pontos,
-    dias_brutos,
-    dias_seguros,
-    dias_passados,
-    col_equipe=col_equipe,
-    col_supervisor=col_supervisor,
-    col_origem=col_origem,
-)
-df_ranking["Status"] = np.select(
-    [
-        df_ranking["Total Pontos"] >= 400.00,
-        df_ranking["Total Pontos"] >= 375.00,
-        df_ranking["Total Pontos"] >= 350.00,
-        df_ranking["Total Pontos"] >= 300.00,
-    ],
-    ["🏆 400 pontos", "💎 375 pontos", "✅ 350 pontos", "🎯 300 pontos"],
-    default="🔴 Abaixo de 300",
-)
+df_ranking = pd.DataFrame()
+if producao_tem_dados:
+    # ── Gerar ranking base global para as abas subsequentes ──
+    df_ranking = ProcessamentoAdmin.construir_ranking(
+        df_filtered,
+        col_tec,
+        col_pontos,
+        dias_brutos,
+        dias_seguros,
+        dias_passados,
+        col_equipe=col_equipe,
+        col_supervisor=col_supervisor,
+        col_origem=col_origem,
+    )
+    df_ranking["Status"] = np.select(
+        [
+            df_ranking["Total Pontos"] >= 400.00,
+            df_ranking["Total Pontos"] >= 375.00,
+            df_ranking["Total Pontos"] >= 350.00,
+            df_ranking["Total Pontos"] >= 300.00,
+        ],
+        ["🏆 400 pontos", "💎 375 pontos", "✅ 350 pontos", "🎯 300 pontos"],
+        default="🔴 Abaixo de 300",
+    )
+
 
 st.divider()
 
@@ -1504,503 +1245,521 @@ st.divider()
 # ── TAB 1: RANKING DE PRODUÇÃO CONSOLIDADA ──
 # ====================================================
 with tab_visao_geral:
-    render_section_header("🏆", "Produção Consolidada por Técnico")
-
-    r1, r2, r3 = st.columns(3)
-    with r1:
-        proj_media = df_ranking["Projeção"].mean()
-        st.markdown(
-            _card(
-                "Projeção Média Equipe",
-                Utilitarios.formatar_numero(proj_media, casas=2),
-                "escuro",
-                "Fim do mês estimado",
-                "📈",
-            ),
-            unsafe_allow_html=True,
-        )
-    with r2:
-        top1 = df_ranking.iloc[0][col_tec] if not df_ranking.empty else "—"
-        top1_pts = df_ranking.iloc[0]["Total Pontos"] if not df_ranking.empty else 0.00
-        st.markdown(
-            _card(
-                "Técnico com Maior Pontuação",
-                str(top1).title(),
-                "laranja",
-                f"{Utilitarios.formatar_numero(top1_pts, casas=2)} pts",
-                "🥇",
-            ),
-            unsafe_allow_html=True,
-        )
-    with r3:
-        st.markdown(
-            _card(
-                "Dias Úteis Restantes",
-                str(dias_brutos),
-                "cinza",
-                f"Ref: {pd.Timestamp(data_ref).strftime('%d/%m/%Y')}",
-                "📆",
-            ),
-            unsafe_allow_html=True,
-        )
-
-    st.write("")
-    colunas_ranking = ["Posição", col_tec]
-    if col_supervisor and col_supervisor in df_ranking.columns:
-        colunas_ranking.append(col_supervisor)
-    colunas_ranking += [
-        "Status",
-        "Qtd O.S.",
-        "Total Pontos",
-        "Dias Trab",
-        "Média/Dia",
-        "Média/O.S.",
-        "Projeção",
-    ]
-
-    df_rank_display = df_ranking[colunas_ranking].copy()
-    df_rank_display["Posição"] = df_rank_display["Posição"].apply(
-        Utilitarios.formatar_posicao
-    )
-    col_config = {
-        "Posição": st.column_config.TextColumn("Pos."),
-        "Dias Trab": st.column_config.NumberColumn("Dias Trab.", format="%d"),
-        col_tec: st.column_config.TextColumn("Nome Técnico"),
-        col_supervisor: st.column_config.TextColumn("Supervisor"),
-        "Status": st.column_config.TextColumn("Status"),
-        "Qtd O.S.": st.column_config.NumberColumn("📋 O.S.", format="%d"),
-        "Total Pontos": st.column_config.NumberColumn("🎯 Pontos", format="%.2f"),
-        "Média/Dia": st.column_config.NumberColumn("⚡ Méd/Dia", format="%.2f"),
-        "Média/O.S.": st.column_config.NumberColumn("📊 Méd/O.S.", format="%.2f"),
-        "Projeção": st.column_config.NumberColumn("📈 Projeção", format="%.2f"),
-    }
-    st.dataframe(
-        df_rank_display,
-        width="stretch",
-        hide_index=True,
-        height=500,
-        column_config=col_config,
-    )
-
-# ====================================================
-# ── TAB 2: POR EQUIPE ──
-# ====================================================
-with tab_equipes:
-    render_section_header("👥", "Performance por Equipe")
-    if df_ranking.empty:
-        st.info("💡 Carregue dados na aba de Produção primeiro.")
-    elif col_equipe and col_equipe in df_ranking.columns:
-        df_eq = ProcessamentoAdmin.resumo_equipes(df_ranking, col_equipe)
-        if df_eq is not None and not df_eq.empty:
-            st.dataframe(
-                df_eq,
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Total Pontos": st.column_config.NumberColumn(
-                        "🎯 Total Pontos", format="%.2f"
-                    ),
-                    "Média Pontos": st.column_config.NumberColumn(
-                        "📊 Média/Téc", format="%.2f"
-                    ),
-                    "Projeção Média": st.column_config.NumberColumn(
-                        "📈 Projeção Méd", format="%.2f"
-                    ),
-                    "Qtd O.S. Total": st.column_config.NumberColumn(
-                        "📋 O.S.", format="%d"
-                    ),
-                    "Técnicos": st.column_config.NumberColumn(
-                        "👷 Técnicos", format="%d"
-                    ),
-                },
-            )
-            fig_eq = px.bar(
-                df_eq.sort_values("Total Pontos"),
-                x="Total Pontos",
-                y=col_equipe,
-                orientation="h",
-                color="Média Pontos",
-                color_continuous_scale=["#EF4444", "#F97316", "#22C55E", "#012869"],
-                text_auto=True,
-                title="Pontos Totais por Equipe",
-            )
-            fig_eq.update_traces(texttemplate="%{x:.2f}")
-            fig_eq.update_layout(
-                margin=dict(l=0, r=20, t=40, b=0),
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
-            )
-            st.plotly_chart(
-                fig_eq, width="stretch", config={"displayModeBar": False}
-            )
-        else:
-            st.info("💡 Sem dados de equipe disponíveis.")
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
     else:
-        st.info("💡 Coluna de equipe não identificada na base de dados.")
+        render_section_header("🏆", "Produção Consolidada por Técnico")
 
-# ====================================================
-# ── TAB 3: GRÁFICOS ──
-# ====================================================
-with tab_graficos:
-    render_section_header("📈", "Análises Gráficas")
-    if df_ranking.empty:
-        st.info("💡 Dados do ranking não calculados.")
-    else:
-        g1, g2 = st.columns(2)
-        with g1:
-            st.subheader("🏆 Top 15 Técnicos")
-            top15 = df_ranking.head(15).copy()
-            fig_top = go.Figure(
-                go.Bar(
-                    x=top15["Total Pontos"],
-                    y=top15[col_tec].astype(str).str.title(),
-                    orientation="h",
-                    marker_color=np.select(
-                        [
-                            top15["Total Pontos"] >= 400.00,
-                            top15["Total Pontos"] >= 375.00,
-                            top15["Total Pontos"] >= 350.00,
-                            top15["Total Pontos"] >= 300.00,
-                        ],
-                        ["#012869", "#3B82F6", "#22C55E", "#F97316"],
-                        default="#EF4444",
-                    ),
-                    text=top15["Total Pontos"].apply(lambda x: f"{x:.2f}"),
-                    textposition="outside",
-                )
+        r1, r2, r3 = st.columns(3)
+        with r1:
+            proj_media = df_ranking["Projeção"].mean()
+            st.markdown(
+                _card(
+                    "Projeção Média Equipe",
+                    Utilitarios.formatar_numero(proj_media, casas=2),
+                    "escuro",
+                    "Fim do mês estimado",
+                    "📈",
+                ),
+                unsafe_allow_html=True,
             )
-            fig_top.update_layout(
-                margin=dict(l=0, r=60, t=10, b=0),
-                yaxis=dict(autorange="reversed"),
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
-                xaxis=dict(showgrid=True, gridcolor="rgba(0,0,0,0.05)"),
+        with r2:
+            top1 = df_ranking.iloc[0][col_tec] if not df_ranking.empty else "—"
+            top1_pts = df_ranking.iloc[0]["Total Pontos"] if not df_ranking.empty else 0.00
+            st.markdown(
+                _card(
+                    "Técnico com Maior Pontuação",
+                    str(top1).title(),
+                    "laranja",
+                    f"{Utilitarios.formatar_numero(top1_pts, casas=2)} pts",
+                    "🥇",
+                ),
+                unsafe_allow_html=True,
             )
-            st.plotly_chart(
-                fig_top, width="stretch", config={"displayModeBar": False}
-            )
-        with g2:
-            st.subheader("📊 Distribuição de Pontos")
-            fig_hist = go.Figure(
-                go.Histogram(
-                    x=df_ranking["Total Pontos"],
-                    nbinsx=20,
-                    marker_color="#012869",
-                    opacity=0.8,
-                )
-            )
-            for meta, cor in [
-                (300.00, "#22C55E"),
-                (350.00, "#F97316"),
-                (400.00, "#012869"),
-            ]:
-                fig_hist.add_vline(
-                    x=meta,
-                    line_dash="dash",
-                    line_color=cor,
-                    annotation_text=f"Meta {meta:.1f}",
-                    annotation_position="top",
-                )
-            fig_hist.update_layout(
-                margin=dict(l=0, r=20, t=10, b=0),
-                xaxis_title="Pontos",
-                yaxis_title="Técnicos",
-                plot_bgcolor="rgba(0,0,0,0)",
-                paper_bgcolor="rgba(0,0,0,0)",
-            )
-            st.plotly_chart(
-                fig_hist, width="stretch", config={"displayModeBar": False}
+        with r3:
+            st.markdown(
+                _card(
+                    "Dias Úteis Restantes",
+                    str(dias_brutos),
+                    "cinza",
+                    f"Ref: {pd.Timestamp(data_ref).strftime('%d/%m/%Y')}",
+                    "📆",
+                ),
+                unsafe_allow_html=True,
             )
 
-# ====================================================
-# ── TAB 4: DIAGNÓSTICO ──
-# ====================================================
-with tab_diagnostico:
-    render_section_header("📊", "Painel de Diagnóstico")
-    if df_ranking.empty:
-        st.info("💡 Dados do ranking indisponíveis.")
-    else:
+        st.write("")
+        colunas_ranking = ["Posição", col_tec]
         if col_supervisor and col_supervisor in df_ranking.columns:
-            st.subheader("👥 Matriz de Liderança e Eficiência")
-            df_supervisores = (
-                df_ranking.groupby(col_supervisor)
-                .agg(
-                    Tecnicos=("Posição", "count"),
-                    Total_Pontos=("Total Pontos", "sum"),
-                    Media_Pontos=("Total Pontos", "mean"),
-                    OS_Totais=("Qtd O.S.", "sum"),
-                )
-                .reset_index()
-            )
-            df_supervisores["Pontos por O.S."] = df_supervisores[
-                "Total_Pontos"
-            ] / df_supervisores["OS_Totais"].replace(0, 1)
-            df_supervisores = df_supervisores.sort_values(
-                "Total_Pontos", ascending=False
-            )
+            colunas_ranking.append(col_supervisor)
+        colunas_ranking += [
+            "Status",
+            "Qtd O.S.",
+            "Total Pontos",
+            "Dias Trab",
+            "Média/Dia",
+            "Média/O.S.",
+            "Projeção",
+        ]
 
-            sc1, sc2 = st.columns([1.5, 1])
-            with sc1:
+        df_rank_display = df_ranking[colunas_ranking].copy()
+        df_rank_display["Posição"] = df_rank_display["Posição"].apply(
+            Utilitarios.formatar_posicao
+        )
+        col_config = {
+            "Posição": st.column_config.TextColumn("Pos."),
+            "Dias Trab": st.column_config.NumberColumn("Dias Trab.", format="%d"),
+            col_tec: st.column_config.TextColumn("Nome Técnico"),
+            col_supervisor: st.column_config.TextColumn("Supervisor"),
+            "Status": st.column_config.TextColumn("Status"),
+            "Qtd O.S.": st.column_config.NumberColumn("📋 O.S.", format="%d"),
+            "Total Pontos": st.column_config.NumberColumn("🎯 Pontos", format="%.2f"),
+            "Média/Dia": st.column_config.NumberColumn("⚡ Méd/Dia", format="%.2f"),
+            "Média/O.S.": st.column_config.NumberColumn("📊 Méd/O.S.", format="%.2f"),
+            "Projeção": st.column_config.NumberColumn("📈 Projeção", format="%.2f"),
+        }
+        st.dataframe(
+            df_rank_display,
+            width="stretch",
+            hide_index=True,
+            height=500,
+            column_config=col_config,
+        )
+
+    # ====================================================
+    # ── TAB 2: POR EQUIPE ──
+    # ====================================================
+with tab_equipes:
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
+    else:
+        render_section_header("👥", "Performance por Equipe")
+        if df_ranking.empty:
+            st.info("💡 Carregue dados na aba de Produção primeiro.")
+        elif col_equipe and col_equipe in df_ranking.columns:
+            df_eq = ProcessamentoAdmin.resumo_equipes(df_ranking, col_equipe)
+            if df_eq is not None and not df_eq.empty:
                 st.dataframe(
-                    df_supervisores,
+                    df_eq,
                     width="stretch",
                     hide_index=True,
                     column_config={
-                        col_supervisor: st.column_config.TextColumn("Supervisor"),
-                        "Tecnicos": st.column_config.NumberColumn(
-                            "👷 Técnicos Ativos", format="%d"
-                        ),
-                        "Total_Pontos": st.column_config.NumberColumn(
+                        "Total Pontos": st.column_config.NumberColumn(
                             "🎯 Total Pontos", format="%.2f"
                         ),
-                        "Media_Pontos": st.column_config.NumberColumn(
+                        "Média Pontos": st.column_config.NumberColumn(
                             "📊 Média/Téc", format="%.2f"
                         ),
-                        "OS_Totais": st.column_config.NumberColumn(
-                            "📋 O.S. Realizadas", format="%d"
+                        "Projeção Média": st.column_config.NumberColumn(
+                            "📈 Projeção Méd", format="%.2f"
                         ),
-                        "Pontos por O.S.": st.column_config.NumberColumn(
-                            "⚡ Eficiência (Pts/O.S.)", format="%.2f"
+                        "Qtd O.S. Total": st.column_config.NumberColumn(
+                            "📋 O.S.", format="%d"
+                        ),
+                        "Técnicos": st.column_config.NumberColumn(
+                            "👷 Técnicos", format="%d"
                         ),
                     },
                 )
-            with sc2:
-                fig_eff = px.bar(
-                    df_supervisores,
-                    x="Pontos por O.S.",
-                    y=col_supervisor,
+                fig_eq = px.bar(
+                    df_eq.sort_values("Total Pontos"),
+                    x="Total Pontos",
+                    y=col_equipe,
                     orientation="h",
-                    color="Pontos por O.S.",
-                    color_continuous_scale="Purples",
-                    title="Eficiência (Pontos por O.S.)",
+                    color="Média Pontos",
+                    color_continuous_scale=["#EF4444", "#F97316", "#22C55E", "#012869"],
                     text_auto=True,
+                    title="Pontos Totais por Equipe",
                 )
-                fig_eff.update_traces(texttemplate="%{x:.2f}")
-                fig_eff.update_layout(
-                    margin=dict(l=0, r=10, t=30, b=0),
+                fig_eq.update_traces(texttemplate="%{x:.2f}")
+                fig_eq.update_layout(
+                    margin=dict(l=0, r=20, t=40, b=0),
                     plot_bgcolor="rgba(0,0,0,0)",
                     paper_bgcolor="rgba(0,0,0,0)",
                 )
                 st.plotly_chart(
-                    fig_eff, width="stretch", config={"displayModeBar": False}
+                    fig_eq, width="stretch", config={"displayModeBar": False}
                 )
-
-        st.divider()
-        st.subheader("🚨 Plano de Recuperação de Performance")
-        st.info("🎯 Alvo: Técnicos com menos de 300,00 pontos acumulados no mês.")
-        criticos_reais = df_ranking[df_ranking["Total Pontos"] < 300.00].copy()
-        if not criticos_reais.empty:
-            criticos_reais["Falta para Meta"] = 300.00 - criticos_reais["Total Pontos"]
-            cols_criticas = ["Posição", col_tec]
-            if col_supervisor and col_supervisor in criticos_reais.columns:
-                cols_criticas.append(col_supervisor)
-            cols_criticas += [
-                "Total Pontos",
-                "Falta para Meta",
-                "Média/Dia",
-                "Projeção",
-            ]
-            st.dataframe(
-                criticos_reais[cols_criticas],
-                width="stretch",
-                hide_index=True,
-                column_config={
-                    "Posição": st.column_config.TextColumn("Pos."),
-                    "Total Pontos": st.column_config.NumberColumn(
-                        "🎯 Pontos Atuais", format="%.2f"
-                    ),
-                    "Falta para Meta": st.column_config.NumberColumn(
-                        "⚠️ Falta p/ Meta", format="%.2f"
-                    ),
-                    "Média/Dia": st.column_config.NumberColumn(
-                        "⚡ Média/Dia", format="%.2f"
-                    ),
-                    "Projeção": st.column_config.NumberColumn(
-                        "📈 Projeção Fim de Mês", format="%.2f"
-                    ),
-                    **(
-                        {col_tec: st.column_config.TextColumn("Técnico em Risco")}
-                        if col_tec
-                        else {}
-                    ),
-                    **(
-                        {
-                            col_supervisor: st.column_config.TextColumn(
-                                "Supervisor Responsável"
-                            )
-                        }
-                        if col_supervisor
-                        else {}
-                    ),
-                },
-            )
+            else:
+                st.info("💡 Sem dados de equipe disponíveis.")
         else:
-            st.success("🎉 Incrível! 100% da equipe atingiu 300,00 pontos!")
+            st.info("💡 Coluna de equipe não identificada na base de dados.")
 
-        st.divider()
-        st.subheader("🔍 Ficha de Diagnóstico Individual")
-        lista_tecnicos = sorted(df_ranking[col_tec].dropna().unique().tolist())
-        if lista_tecnicos:
-            tec_selecionado = st.selectbox("Selecione um técnico", lista_tecnicos)
-            ficha_tec = df_ranking[df_ranking[col_tec] == tec_selecionado].iloc[0]
-            c_diag1, c_diag2, c_diag3, c_diag4 = st.columns(4)
-            with c_diag1:
-                st.metric("🏆 Posição", f"#{ficha_tec['Posição']}")
-            with c_diag2:
-                st.metric("🎯 Pontuação Total", f"{ficha_tec['Total Pontos']:.2f} pts")
-            with c_diag3:
-                st.metric(
-                    "📋 Produtividade Média", f"{ficha_tec['Média/O.S.']:.2f} pts/O.S."
-                )
-            with c_diag4:
-                st.metric(
-                    "📈 Estimativa Fim de Mês", f"{ficha_tec['Projeção']:.2f} pts"
-                )
-
-            pts_atual = float(ficha_tec["Total Pontos"])
-            pct_meta = min(1.00, pts_atual / 400.00)
-            st.write("")
-            st.markdown(
-                f"**Progresso para a Meta Principal (400,00):** {pct_meta*100:.1f}%"
-            )
-            st.progress(pct_meta)
-
-            if col_data and col_data in df_filtered.columns:
-                df_tec_data = df_filtered[
-                    df_filtered[col_tec] == tec_selecionado
-                ].copy()
-                df_tec_data_agrupado = (
-                    df_tec_data.groupby(col_data)[col_pontos]
-                    .sum()
-                    .reset_index()
-                    .sort_values(col_data)
-                )
-                fig_evol = px.line(
-                    df_tec_data_agrupado,
-                    x=col_data,
-                    y=col_pontos,
-                    title=f"Evolução Diária — {tec_selecionado}",
-                    labels={col_data: "Data", col_pontos: "Pontos do Dia"},
-                    markers=True,
-                )
-                fig_evol.update_traces(line_color="#F97316", marker=dict(size=8))
-                fig_evol.update_layout(
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    yaxis=dict(showgrid=True, gridcolor="rgba(0,0,0,0.05)"),
-                )
-                st.plotly_chart(
-                    fig_evol, width="stretch", config={"displayModeBar": False}
-                )
-        else:
-            st.info("Sem técnicos disponíveis.")
-
-# ====================================================
-# ── DASHBOARDS ADMINISTRATIVOS: CAPACIDADE E MAPA ──
-# ====================================================
-with tab_capacidade:
-    render_section_header("⚖️", "Capacidade e Carga de Trabalho")
-    st.caption(
-        "Distribuição do volume registrado no período selecionado. Os dados representam carga observada, "
-        "não disponibilidade ou capacidade contratual."
-    )
-    df_carga = df_filtered.copy()
-    if df_carga.empty:
-        st.info("Não há registros para o período e filtros selecionados.")
+    # ====================================================
+    # ── TAB 3: GRÁFICOS ──
+    # ====================================================
+with tab_graficos:
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
     else:
-        df_carga["_PONTOS_NUM"] = pd.to_numeric(df_carga[col_pontos], errors="coerce").fillna(0)
-        # Os aliases podem resolver a coluna de técnico e a de equipe para o
-        # mesmo cabeçalho (por exemplo, "Nome Equipe"). Remova duplicatas para
-        # evitar que reset_index tente inserir o nome duas vezes.
-        agrupadores = list(
-            dict.fromkeys(
-                col
-                for col in (col_tec, col_equipe)
-                if col and col in df_carga.columns
-            )
-        )
-        carga = df_carga.groupby(agrupadores, dropna=False).agg(
-            **{"O.S.": (col_pontos, "size"), "Pontos": ("_PONTOS_NUM", "sum")}
-        ).reset_index()
-        if col_data and col_data in df_carga.columns:
-            dias_ativos = (
-                df_carga.groupby(agrupadores, dropna=False)[col_data]
-                .nunique()
-                .rename("Dias com registro")
-                .reset_index()
-            )
-            carga = carga.merge(dias_ativos, on=agrupadores, how="left")
+        render_section_header("📈", "Análises Gráficas")
+        if df_ranking.empty:
+            st.info("💡 Dados do ranking não calculados.")
         else:
-            carga["Dias com registro"] = np.nan
-        carga["O.S./dia ativo"] = carga["O.S."] / carga["Dias com registro"].replace(0, np.nan)
-        carga["Participação do volume"] = carga["O.S."] / max(int(carga["O.S."].sum()), 1) * 100
+            g1, g2 = st.columns(2)
+            with g1:
+                st.subheader("🏆 Top 15 Técnicos")
+                top15 = df_ranking.head(15).copy()
+                fig_top = go.Figure(
+                    go.Bar(
+                        x=top15["Total Pontos"],
+                        y=top15[col_tec].astype(str).str.title(),
+                        orientation="h",
+                        marker_color=np.select(
+                            [
+                                top15["Total Pontos"] >= 400.00,
+                                top15["Total Pontos"] >= 375.00,
+                                top15["Total Pontos"] >= 350.00,
+                                top15["Total Pontos"] >= 300.00,
+                            ],
+                            ["#012869", "#3B82F6", "#22C55E", "#F97316"],
+                            default="#EF4444",
+                        ),
+                        text=top15["Total Pontos"].apply(lambda x: f"{x:.2f}"),
+                        textposition="outside",
+                    )
+                )
+                fig_top.update_layout(
+                    margin=dict(l=0, r=60, t=10, b=0),
+                    yaxis=dict(autorange="reversed"),
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    xaxis=dict(showgrid=True, gridcolor="rgba(0,0,0,0.05)"),
+                )
+                st.plotly_chart(
+                    fig_top, width="stretch", config={"displayModeBar": False}
+                )
+            with g2:
+                st.subheader("📊 Distribuição de Pontos")
+                fig_hist = go.Figure(
+                    go.Histogram(
+                        x=df_ranking["Total Pontos"],
+                        nbinsx=20,
+                        marker_color="#012869",
+                        opacity=0.8,
+                    )
+                )
+                for meta, cor in [
+                    (300.00, "#22C55E"),
+                    (350.00, "#F97316"),
+                    (400.00, "#012869"),
+                ]:
+                    fig_hist.add_vline(
+                        x=meta,
+                        line_dash="dash",
+                        line_color=cor,
+                        annotation_text=f"Meta {meta:.1f}",
+                        annotation_position="top",
+                    )
+                fig_hist.update_layout(
+                    margin=dict(l=0, r=20, t=10, b=0),
+                    xaxis_title="Pontos",
+                    yaxis_title="Técnicos",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                )
+                st.plotly_chart(
+                    fig_hist, width="stretch", config={"displayModeBar": False}
+                )
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("O.S. no período", f"{len(df_carga):,}".replace(",", "."))
-        m2.metric("Técnicos com registros", f"{carga[col_tec].nunique():,}".replace(",", "."))
-        m3.metric("Média de O.S. por técnico", f"{carga['O.S.'].mean():.1f}")
-        m4.metric("Mediana de O.S. por técnico", f"{carga['O.S.'].median():.1f}")
+    # ====================================================
+    # ── TAB 4: DIAGNÓSTICO ──
+    # ====================================================
+with tab_diagnostico:
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
+    else:
+        render_section_header("📊", "Painel de Diagnóstico")
+        if df_ranking.empty:
+            st.info("💡 Dados do ranking indisponíveis.")
+        else:
+            if col_supervisor and col_supervisor in df_ranking.columns:
+                st.subheader("👥 Matriz de Liderança e Eficiência")
+                df_supervisores = (
+                    df_ranking.groupby(col_supervisor)
+                    .agg(
+                        Tecnicos=("Posição", "count"),
+                        Total_Pontos=("Total Pontos", "sum"),
+                        Media_Pontos=("Total Pontos", "mean"),
+                        OS_Totais=("Qtd O.S.", "sum"),
+                    )
+                    .reset_index()
+                )
+                df_supervisores["Pontos por O.S."] = df_supervisores[
+                    "Total_Pontos"
+                ] / df_supervisores["OS_Totais"].replace(0, 1)
+                df_supervisores = df_supervisores.sort_values(
+                    "Total_Pontos", ascending=False
+                )
 
-        esquerda, direita = st.columns([1.2, 1])
-        with esquerda:
-            fig_carga = px.bar(
-                carga.sort_values("O.S.", ascending=False).head(25),
-                x="O.S.", y=col_tec, color="O.S.", orientation="h",
-                title="Volume de O.S. por técnico (top 25)",
-                hover_data=["Pontos", "Dias com registro", "O.S./dia ativo"],
-                color_continuous_scale=["#93C5FD", "#1D4ED8"],
-            )
-            fig_carga.update_layout(yaxis={"categoryorder": "total ascending"}, height=650)
-            st.plotly_chart(fig_carga, use_container_width=True)
-        with direita:
-            if col_equipe and col_equipe in carga.columns:
-                por_equipe = carga.groupby(col_equipe, dropna=False).agg(
-                    Técnicos=(col_tec, "nunique"), **{"O.S.": ("O.S.", "sum"), "Pontos": ("Pontos", "sum")}
-                ).reset_index().sort_values("O.S.", ascending=False)
-                st.subheader("Resumo por equipe")
-                st.dataframe(por_equipe, hide_index=True, use_container_width=True)
-            st.subheader("Carga por técnico")
-            st.dataframe(
-                carga.sort_values("O.S.", ascending=False), hide_index=True, use_container_width=True,
-                column_config={
-                    "Pontos": st.column_config.NumberColumn(format="%.2f"),
-                    "O.S./dia ativo": st.column_config.NumberColumn(format="%.2f"),
-                    "Participação do volume": st.column_config.NumberColumn(format="%.1f%%"),
-                },
-            )
-        st.download_button(
-            "⬇️ Exportar carga de trabalho (CSV)",
-            carga.to_csv(index=False).encode("utf-8-sig"),
-            file_name="carga_trabalho.csv", mime="text/csv", key="export_carga_admin",
+                sc1, sc2 = st.columns([1.5, 1])
+                with sc1:
+                    st.dataframe(
+                        df_supervisores,
+                        width="stretch",
+                        hide_index=True,
+                        column_config={
+                            col_supervisor: st.column_config.TextColumn("Supervisor"),
+                            "Tecnicos": st.column_config.NumberColumn(
+                                "👷 Técnicos Ativos", format="%d"
+                            ),
+                            "Total_Pontos": st.column_config.NumberColumn(
+                                "🎯 Total Pontos", format="%.2f"
+                            ),
+                            "Media_Pontos": st.column_config.NumberColumn(
+                                "📊 Média/Téc", format="%.2f"
+                            ),
+                            "OS_Totais": st.column_config.NumberColumn(
+                                "📋 O.S. Realizadas", format="%d"
+                            ),
+                            "Pontos por O.S.": st.column_config.NumberColumn(
+                                "⚡ Eficiência (Pts/O.S.)", format="%.2f"
+                            ),
+                        },
+                    )
+                with sc2:
+                    fig_eff = px.bar(
+                        df_supervisores,
+                        x="Pontos por O.S.",
+                        y=col_supervisor,
+                        orientation="h",
+                        color="Pontos por O.S.",
+                        color_continuous_scale="Purples",
+                        title="Eficiência (Pontos por O.S.)",
+                        text_auto=True,
+                    )
+                    fig_eff.update_traces(texttemplate="%{x:.2f}")
+                    fig_eff.update_layout(
+                        margin=dict(l=0, r=10, t=30, b=0),
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                    )
+                    st.plotly_chart(
+                        fig_eff, width="stretch", config={"displayModeBar": False}
+                    )
+
+            st.divider()
+            st.subheader("🚨 Plano de Recuperação de Performance")
+            st.info("🎯 Alvo: Técnicos com menos de 300,00 pontos acumulados no mês.")
+            criticos_reais = df_ranking[df_ranking["Total Pontos"] < 300.00].copy()
+            if not criticos_reais.empty:
+                criticos_reais["Falta para Meta"] = 300.00 - criticos_reais["Total Pontos"]
+                cols_criticas = ["Posição", col_tec]
+                if col_supervisor and col_supervisor in criticos_reais.columns:
+                    cols_criticas.append(col_supervisor)
+                cols_criticas += [
+                    "Total Pontos",
+                    "Falta para Meta",
+                    "Média/Dia",
+                    "Projeção",
+                ]
+                st.dataframe(
+                    criticos_reais[cols_criticas],
+                    width="stretch",
+                    hide_index=True,
+                    column_config={
+                        "Posição": st.column_config.TextColumn("Pos."),
+                        "Total Pontos": st.column_config.NumberColumn(
+                            "🎯 Pontos Atuais", format="%.2f"
+                        ),
+                        "Falta para Meta": st.column_config.NumberColumn(
+                            "⚠️ Falta p/ Meta", format="%.2f"
+                        ),
+                        "Média/Dia": st.column_config.NumberColumn(
+                            "⚡ Média/Dia", format="%.2f"
+                        ),
+                        "Projeção": st.column_config.NumberColumn(
+                            "📈 Projeção Fim de Mês", format="%.2f"
+                        ),
+                        **(
+                            {col_tec: st.column_config.TextColumn("Técnico em Risco")}
+                            if col_tec
+                            else {}
+                        ),
+                        **(
+                            {
+                                col_supervisor: st.column_config.TextColumn(
+                                    "Supervisor Responsável"
+                                )
+                            }
+                            if col_supervisor
+                            else {}
+                        ),
+                    },
+                )
+            else:
+                st.success("🎉 Incrível! 100% da equipe atingiu 300,00 pontos!")
+
+            st.divider()
+            st.subheader("🔍 Ficha de Diagnóstico Individual")
+            lista_tecnicos = sorted(df_ranking[col_tec].dropna().unique().tolist())
+            if lista_tecnicos:
+                tec_selecionado = st.selectbox("Selecione um técnico", lista_tecnicos)
+                ficha_tec = df_ranking[df_ranking[col_tec] == tec_selecionado].iloc[0]
+                c_diag1, c_diag2, c_diag3, c_diag4 = st.columns(4)
+                with c_diag1:
+                    st.metric("🏆 Posição", f"#{ficha_tec['Posição']}")
+                with c_diag2:
+                    st.metric("🎯 Pontuação Total", f"{ficha_tec['Total Pontos']:.2f} pts")
+                with c_diag3:
+                    st.metric(
+                        "📋 Produtividade Média", f"{ficha_tec['Média/O.S.']:.2f} pts/O.S."
+                    )
+                with c_diag4:
+                    st.metric(
+                        "📈 Estimativa Fim de Mês", f"{ficha_tec['Projeção']:.2f} pts"
+                    )
+
+                pts_atual = float(ficha_tec["Total Pontos"])
+                pct_meta = min(1.00, pts_atual / 400.00)
+                st.write("")
+                st.markdown(
+                    f"**Progresso para a Meta Principal (400,00):** {pct_meta*100:.1f}%"
+                )
+                st.progress(pct_meta)
+
+                if col_data and col_data in df_filtered.columns:
+                    df_tec_data = df_filtered[
+                        df_filtered[col_tec] == tec_selecionado
+                    ].copy()
+                    df_tec_data_agrupado = (
+                        df_tec_data.groupby(col_data)[col_pontos]
+                        .sum()
+                        .reset_index()
+                        .sort_values(col_data)
+                    )
+                    fig_evol = px.line(
+                        df_tec_data_agrupado,
+                        x=col_data,
+                        y=col_pontos,
+                        title=f"Evolução Diária — {tec_selecionado}",
+                        labels={col_data: "Data", col_pontos: "Pontos do Dia"},
+                        markers=True,
+                    )
+                    fig_evol.update_traces(line_color="#F97316", marker=dict(size=8))
+                    fig_evol.update_layout(
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        yaxis=dict(showgrid=True, gridcolor="rgba(0,0,0,0.05)"),
+                    )
+                    st.plotly_chart(
+                        fig_evol, width="stretch", config={"displayModeBar": False}
+                    )
+            else:
+                st.info("Sem técnicos disponíveis.")
+
+    # ====================================================
+    # ── DASHBOARDS ADMINISTRATIVOS: CAPACIDADE E MAPA ──
+    # ====================================================
+with tab_capacidade:
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
+    else:
+        render_section_header("⚖️", "Capacidade e Carga de Trabalho")
+        st.caption(
+            "Distribuição do volume registrado no período selecionado. Os dados representam carga observada, "
+            "não disponibilidade ou capacidade contratual."
         )
+        df_carga = df_filtered.copy()
+        if df_carga.empty:
+            st.info("Não há registros para o período e filtros selecionados.")
+        else:
+            df_carga["_PONTOS_NUM"] = pd.to_numeric(df_carga[col_pontos], errors="coerce").fillna(0)
+            # Os aliases podem resolver a coluna de técnico e a de equipe para o
+            # mesmo cabeçalho (por exemplo, "Nome Equipe"). Remova duplicatas para
+            # evitar que reset_index tente inserir o nome duas vezes.
+            agrupadores = list(
+                dict.fromkeys(
+                    col
+                    for col in (col_tec, col_equipe)
+                    if col and col in df_carga.columns
+                )
+            )
+            carga = df_carga.groupby(agrupadores, dropna=False).agg(
+                **{"O.S.": (col_pontos, "size"), "Pontos": ("_PONTOS_NUM", "sum")}
+            ).reset_index()
+            if col_data and col_data in df_carga.columns:
+                dias_ativos = (
+                    df_carga.groupby(agrupadores, dropna=False)[col_data]
+                    .nunique()
+                    .rename("Dias com registro")
+                    .reset_index()
+                )
+                carga = carga.merge(dias_ativos, on=agrupadores, how="left")
+            else:
+                carga["Dias com registro"] = np.nan
+            carga["O.S./dia ativo"] = carga["O.S."] / carga["Dias com registro"].replace(0, np.nan)
+            carga["Participação do volume"] = carga["O.S."] / max(int(carga["O.S."].sum()), 1) * 100
+
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("O.S. no período", f"{len(df_carga):,}".replace(",", "."))
+            m2.metric("Técnicos com registros", f"{carga[col_tec].nunique():,}".replace(",", "."))
+            m3.metric("Média de O.S. por técnico", f"{carga['O.S.'].mean():.1f}")
+            m4.metric("Mediana de O.S. por técnico", f"{carga['O.S.'].median():.1f}")
+
+            esquerda, direita = st.columns([1.2, 1])
+            with esquerda:
+                fig_carga = px.bar(
+                    carga.sort_values("O.S.", ascending=False).head(25),
+                    x="O.S.", y=col_tec, color="O.S.", orientation="h",
+                    title="Volume de O.S. por técnico (top 25)",
+                    hover_data=["Pontos", "Dias com registro", "O.S./dia ativo"],
+                    color_continuous_scale=["#93C5FD", "#1D4ED8"],
+                )
+                fig_carga.update_layout(yaxis={"categoryorder": "total ascending"}, height=650)
+                st.plotly_chart(fig_carga, use_container_width=True)
+            with direita:
+                if col_equipe and col_equipe in carga.columns:
+                    por_equipe = carga.groupby(col_equipe, dropna=False).agg(
+                        Técnicos=(col_tec, "nunique"), **{"O.S.": ("O.S.", "sum"), "Pontos": ("Pontos", "sum")}
+                    ).reset_index().sort_values("O.S.", ascending=False)
+                    st.subheader("Resumo por equipe")
+                    st.dataframe(por_equipe, hide_index=True, use_container_width=True)
+                st.subheader("Carga por técnico")
+                st.dataframe(
+                    carga.sort_values("O.S.", ascending=False), hide_index=True, use_container_width=True,
+                    column_config={
+                        "Pontos": st.column_config.NumberColumn(format="%.2f"),
+                        "O.S./dia ativo": st.column_config.NumberColumn(format="%.2f"),
+                        "Participação do volume": st.column_config.NumberColumn(format="%.1f%%"),
+                    },
+                )
+            st.download_button(
+                "⬇️ Exportar carga de trabalho (CSV)",
+                carga.to_csv(index=False).encode("utf-8-sig"),
+                file_name="carga_trabalho.csv", mime="text/csv", key="export_carga_admin",
+            )
 
 with tab_mapa:
-    render_section_header("🗺️", "Mapa Operacional")
-    st.caption("Mapa restrito à administração. A localização depende de coordenadas presentes na base operacional.")
-    col_lat = Utilitarios.buscar_coluna(df_filtered, ["LATITUDE", "LAT", "COORDENADA LATITUDE"])
-    col_lon = Utilitarios.buscar_coluna(df_filtered, ["LONGITUDE", "LON", "LONG", "COORDENADA LONGITUDE"])
-    if not col_lat or not col_lon:
-        st.info("A base carregada não contém colunas reconhecíveis de latitude e longitude. Para habilitar o mapa, inclua coordenadas confiáveis na planilha de produção.")
-    elif df_filtered.empty:
-        st.info("Não há registros para o período e filtros selecionados.")
+    if not producao_tem_dados:
+        st.info("Produção indisponível para os filtros selecionados. Consulte o status das fontes ou ajuste o período.")
     else:
-        pontos_mapa = df_filtered.copy()
-        pontos_mapa["_lat"] = pd.to_numeric(pontos_mapa[col_lat].astype(str).str.replace(",", ".", regex=False), errors="coerce")
-        pontos_mapa["_lon"] = pd.to_numeric(pontos_mapa[col_lon].astype(str).str.replace(",", ".", regex=False), errors="coerce")
-        pontos_mapa = pontos_mapa[
-            pontos_mapa["_lat"].between(-34, 6) & pontos_mapa["_lon"].between(-75, -32)
-        ].copy()
-        if pontos_mapa.empty:
-            st.warning("Foram encontradas colunas de coordenadas, mas nenhum par válido para o Brasil.")
+        render_section_header("🗺️", "Mapa Operacional")
+        st.caption("Mapa restrito à administração. A localização depende de coordenadas presentes na base operacional.")
+        col_lat = Utilitarios.buscar_coluna(df_filtered, ["LATITUDE", "LAT", "COORDENADA LATITUDE"])
+        col_lon = Utilitarios.buscar_coluna(df_filtered, ["LONGITUDE", "LON", "LONG", "COORDENADA LONGITUDE"])
+        if not col_lat or not col_lon:
+            st.info("A base carregada não contém colunas reconhecíveis de latitude e longitude. Para habilitar o mapa, inclua coordenadas confiáveis na planilha de produção.")
+        elif df_filtered.empty:
+            st.info("Não há registros para o período e filtros selecionados.")
         else:
-            pontos_mapa["_volume"] = 1
-            pontos_mapa["_pontos"] = pd.to_numeric(pontos_mapa[col_pontos], errors="coerce").fillna(0)
-            local = pontos_mapa.groupby(["_lat", "_lon"], as_index=False).agg(
-                OS=("_volume", "sum"), Pontos=("_pontos", "sum")
-            )
-            st.metric("Locais mapeados", f"{len(local):,}".replace(",", "."))
-            st.map(local.rename(columns={"_lat": "lat", "_lon": "lon"}), latitude="lat", longitude="lon", size="OS", color="#F97316", zoom=5)
-            st.caption(f"Exibindo {len(pontos_mapa):,} registros com coordenadas válidas de {len(df_filtered):,} registros filtrados.")
+            pontos_mapa = df_filtered.copy()
+            pontos_mapa["_lat"] = pd.to_numeric(pontos_mapa[col_lat].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+            pontos_mapa["_lon"] = pd.to_numeric(pontos_mapa[col_lon].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+            pontos_mapa = pontos_mapa[
+                pontos_mapa["_lat"].between(-34, 6) & pontos_mapa["_lon"].between(-75, -32)
+            ].copy()
+            if pontos_mapa.empty:
+                st.warning("Foram encontradas colunas de coordenadas, mas nenhum par válido para o Brasil.")
+            else:
+                pontos_mapa["_volume"] = 1
+                pontos_mapa["_pontos"] = pd.to_numeric(pontos_mapa[col_pontos], errors="coerce").fillna(0)
+                local = pontos_mapa.groupby(["_lat", "_lon"], as_index=False).agg(
+                    OS=("_volume", "sum"), Pontos=("_pontos", "sum")
+                )
+                st.metric("Locais mapeados", f"{len(local):,}".replace(",", "."))
+                st.map(local.rename(columns={"_lat": "lat", "_lon": "lon"}), latitude="lat", longitude="lon", size="OS", color="#F97316", zoom=5)
+                st.caption(f"Exibindo {len(pontos_mapa):,} registros com coordenadas válidas de {len(df_filtered):,} registros filtrados.")
 
 with tab_historico_3m:
     render_section_header("🗓️", "Produção da operação · últimos 3 meses")
@@ -2072,44 +1831,54 @@ with tab_historico_3m:
 
 with tab_insights_admin:
     render_section_header("💡", "Insights e sugestões para Admin")
-    st.caption("Sinais de apoio à decisão baseados na produção carregada. São alertas descritivos, não diagnósticos de causa.")
+    st.caption(
+        "Sinais descritivos, não diagnósticos de causa. O comparativo MTD usa um "
+        "recorte próprio de competência, independente do filtro global."
+    )
     if df_historico_admin.empty:
         st.info("Os insights aparecem quando houver histórico válido das competências carregadas.")
     else:
-        insight_df = df_historico_admin.copy()
-        insight_df["Competência"] = insight_df["Data"].dt.to_period("M")
-        competencia_atual = pd.Timestamp.today().to_period("M")
-        competencia_anterior = competencia_atual - 1
-        hoje = pd.Timestamp.today().normalize()
-        inicio_atual = competencia_atual.start_time
-        inicio_anterior = competencia_anterior.start_time
-        fim_anterior = min(
-            competencia_anterior.end_time.normalize(),
-            inicio_anterior + pd.Timedelta(days=max(hoje.day - 1, 0)),
-        )
-        atual_mtd = insight_df[
-            (insight_df["Competência"] == competencia_atual)
-            & (insight_df["Data"].between(inicio_atual, hoje))
-        ]
-        anterior_mtd = insight_df[
-            (insight_df["Competência"] == competencia_anterior)
-            & (insight_df["Data"].between(inicio_anterior, fim_anterior))
-        ]
-        col1, col2 = st.columns(2)
-        pontos_atual_mtd = float(atual_mtd["Pontos"].sum())
-        pontos_anterior_mtd = float(anterior_mtd["Pontos"].sum())
-        variacao_mtd = ((pontos_atual_mtd - pontos_anterior_mtd) / abs(pontos_anterior_mtd) * 100) if pontos_anterior_mtd else None
-        col1.metric("Pontos no mês atual", f"{pontos_atual_mtd:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
-        col2.metric("Variação vs. mesmo número de dias do mês anterior", f"{variacao_mtd:+.1f}%" if variacao_mtd is not None else "Sem histórico comparável")
-        if variacao_mtd is not None:
-            if variacao_mtd <= -15:
-                st.warning("A produção acumulada caiu 15% ou mais em relação ao mesmo número de dias do mês anterior. Sugestão: investigar mudanças de demanda, cobertura e composição dos serviços.")
-            elif variacao_mtd >= 15:
-                st.success("A produção acumulada subiu 15% ou mais em relação ao mesmo número de dias do mês anterior.")
+        if producao_disponivel:
+            insight_df = df_historico_admin.copy()
+            insight_df["Competência"] = insight_df["Data"].dt.to_period("M")
+            competencia_atual = pd.Timestamp.today().to_period("M")
+            competencia_anterior = competencia_atual - 1
+            hoje = pd.Timestamp.today().normalize()
+            inicio_atual = competencia_atual.start_time
+            inicio_anterior = competencia_anterior.start_time
+            fim_anterior = min(
+                competencia_anterior.end_time.normalize(),
+                inicio_anterior + pd.Timedelta(days=max(hoje.day - 1, 0)),
+            )
+            atual_mtd = insight_df[
+                (insight_df["Competência"] == competencia_atual)
+                & (insight_df["Data"].between(inicio_atual, hoje))
+            ]
+            anterior_mtd = insight_df[
+                (insight_df["Competência"] == competencia_anterior)
+                & (insight_df["Data"].between(inicio_anterior, fim_anterior))
+            ]
+            col1, col2 = st.columns(2)
+            pontos_atual_mtd = float(atual_mtd["Pontos"].sum())
+            pontos_anterior_mtd = float(anterior_mtd["Pontos"].sum())
+            variacao_mtd = ((pontos_atual_mtd - pontos_anterior_mtd) / abs(pontos_anterior_mtd) * 100) if pontos_anterior_mtd else None
+            col1.metric("Pontos no mês atual", f"{pontos_atual_mtd:,.2f}".replace(",", "X").replace(".", ",").replace("X", "."))
+            col2.metric("Variação vs. mesmo número de dias do mês anterior", f"{variacao_mtd:+.1f}%" if variacao_mtd is not None else "Sem histórico comparável")
+            if variacao_mtd is not None:
+                if variacao_mtd <= -15:
+                    st.warning("A produção acumulada caiu 15% ou mais em relação ao mesmo número de dias do mês anterior. Sugestão: investigar mudanças de demanda, cobertura e composição dos serviços.")
+                elif variacao_mtd >= 15:
+                    st.success("A produção acumulada subiu 15% ou mais em relação ao mesmo número de dias do mês anterior.")
+                else:
+                    st.info("A produção está dentro de uma variação de ±15% no comparativo de períodos equivalentes.")
             else:
-                st.info("A produção está dentro de uma variação de ±15% no comparativo de períodos equivalentes.")
+                st.info("Não há base anterior suficiente para comparar o mês atual até o mesmo dia.")
+
         else:
-            st.info("Não há base anterior suficiente para comparar o mês atual até o mesmo dia.")
+            st.info(
+                "Comparativo do mês atual indisponível porque a competência atual "
+                "não foi carregada. O histórico das competências disponíveis continua na aba anterior."
+            )
 
         if col_equipe and col_equipe in df_filtered.columns:
             st.markdown("#### Equipes que merecem acompanhamento")
@@ -2551,6 +2320,17 @@ with tab_logins:
         df_users = pd.DataFrame(columns=HEADERS_USERS)
 
     colunas_publicas = ["Técnico", "Login TOA", "Login RE", "User", "Perfil"]
+    contas_legadas = listar_contas_com_senha_legada(df_users)
+    if not contas_legadas.empty:
+        st.warning(
+            f"**{len(contas_legadas)} conta(s) com senha legada.** No próximo login, "
+            "a senha será migrada para Bcrypt e a troca será obrigatória antes de "
+            "liberar o portal."
+        )
+        with st.expander("Ver contas pendentes de migração"):
+            st.dataframe(contas_legadas, width="stretch", hide_index=True)
+            st.caption("Somente identificadores são exibidos; senhas e hashes ficam ocultos.")
+
     st.dataframe(df_users[colunas_publicas], width="stretch", hide_index=True)
 
     st.subheader("Adicionar login")
@@ -2607,9 +2387,7 @@ with tab_logins:
                 "Login RE": login_re_limpo,
                 "User": user_limpo,
                 # Toda senha definida pelo Admin exige troca no primeiro acesso.
-                "Pass": FIRST_LOGIN_PREFIX + bcrypt.hashpw(
-                    senha.strip().encode("utf-8"), bcrypt.gensalt(rounds=12)
-                ).decode("utf-8"),
+                "Pass": gerar_hash_senha(senha, exigir_troca=True),
                 "Perfil": perfil,
             }
             df_gravar = pd.concat(
@@ -2741,10 +2519,9 @@ with tab_logins:
                 df_users.loc[indice, "User"] = user_editado_limpo
                 df_users.loc[indice, "Perfil"] = perfil_editado
                 if senha_editada:
-                    df_users.loc[indice, "Pass"] = FIRST_LOGIN_PREFIX + bcrypt.hashpw(
-                        senha_editada.strip().encode("utf-8"),
-                        bcrypt.gensalt(rounds=12),
-                    ).decode("utf-8")
+                    df_users.loc[indice, "Pass"] = gerar_hash_senha(
+                        senha_editada, exigir_troca=True
+                    )
                 if db.save_users_dataframe(df_users):
                     st.success("Login atualizado com sucesso.")
                     st.rerun()

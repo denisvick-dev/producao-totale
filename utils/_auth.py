@@ -15,9 +15,18 @@ import streamlit as st
 
 from utils._config import normalizar_identificador_usuario
 from utils._database import get_db
+from utils._passwords import (
+    FIRST_LOGIN_PREFIX,
+    e_senha_legada,
+    extrair_hash_bcrypt,
+    gerar_hash_senha,
+    validar_senha_legada,
+)
 
 logger = logging.getLogger(__name__)
-FIRST_LOGIN_PREFIX = "FIRST_LOGIN:"
+LEGACY_PASSWORD_MESSAGE = (
+    "Senha legada detectada. Ela será migrada para Bcrypt com troca obrigatória."
+)
 
 
 def _mascara_por_login_re_ou_user(df_users: Any, identifier: str) -> Any:
@@ -46,14 +55,19 @@ def _texto_campo(row: Any, *colunas: str) -> str:
 class AuthManager:
     """Gerenciador central de autenticação e sessão dos colaboradores."""
 
-    def validar_senha(self, identifier: str, password: str) -> tuple[bool, str]:
+    def validar_senha(
+        self, identifier: str, password: str, *, migrar_legado: bool = False
+    ) -> tuple[bool, str]:
         """Confere login/senha **sem abrir sessão**.
 
-        Use esta função em fluxos que apenas precisam confirmar a identidade
-        (por exemplo, validar a senha atual antes de alterá-la). O ``login()``
-        continua sendo a única porta de entrada autenticada no portal.
+        Por padrão, a validação é estritamente Bcrypt. A migração de texto puro
+        exige a opção explícita ``migrar_legado=True``, usada somente no fluxo
+        de troca de senha. O ``login()`` continua sendo a porta de entrada.
         """
-        valido, mensagem, _ = self._validar_credenciais(identifier, password)
+        validador = (
+            self._validar_com_migracao if migrar_legado else self._validar_credenciais
+        )
+        valido, mensagem, _ = validador(identifier, password)
         return valido, mensagem
 
     def login(self, identifier: str, password: str) -> tuple[bool, str]:
@@ -68,7 +82,7 @@ class AuthManager:
         Retorna:
             tuple[bool, str]: (Sucesso booleano, Mensagem para interface)
         """
-        valido, mensagem, linha = self._validar_credenciais(identifier, password)
+        valido, mensagem, linha = self._validar_com_migracao(identifier, password)
         if not valido or linha is None:
             return False, mensagem
 
@@ -128,36 +142,75 @@ class AuthManager:
             if not hash_salvo or hash_salvo.lower() in ("nan", "none", "null", ""):
                 return False, "Usuário sem senha cadastrada no sistema.", None
 
-            hash_validacao = (
-                hash_salvo[len(FIRST_LOGIN_PREFIX):]
-                if hash_salvo.startswith(FIRST_LOGIN_PREFIX)
-                else hash_salvo
-            )
-            # Preparação dos bytes para validação Bcrypt
-            password_bytes = password.strip().encode("utf-8")
-            hash_bytes = hash_validacao.encode("utf-8")
+            hash_validacao = extrair_hash_bcrypt(hash_salvo)
+            if hash_validacao is None:
+                if e_senha_legada(hash_salvo):
+                    return False, LEGACY_PASSWORD_MESSAGE, None
+                return False, "Usuário ou senha incorretos.", None
 
-            is_valid = False
-
-            # Validação Bcrypt padrão ($2b$, $2a$, $2y$)
-            if hash_validacao.startswith(("$2a$", "$2b$", "$2y$")):
-                try:
-                    is_valid = bcrypt.checkpw(password_bytes, hash_bytes)
-                except Exception as exc:
-                    logger.error("Falha ao checar Bcrypt: %s", exc)
-                    return False, "Formato de senha inválido na base.", None
-            else:
-                # Fallback de segurança para senhas antigas sem hash (texto puro)
-                is_valid = (password.strip() == hash_salvo)
+            try:
+                is_valid = bcrypt.checkpw(
+                    password.strip().encode("utf-8"),
+                    hash_validacao.encode("utf-8"),
+                )
+            except (ValueError, TypeError) as exc:
+                logger.error("Falha ao checar Bcrypt: %s", exc)
+                return False, "Usuário ou senha incorretos.", None
 
             if is_valid:
                 return True, "Login efetuado com sucesso!", row
 
             return False, "Usuário ou senha incorretos.", None
 
-        except Exception as err:
+        except Exception:
             logger.exception("Erro crítico na validação de credenciais.")
-            return False, f"Erro interno de autenticação: {err!s}", None
+            return False, "Erro interno de autenticação. Tente novamente.", None
+
+    def _validar_com_migracao(
+        self, identifier: str, password: str
+    ) -> tuple[bool, str, Any]:
+        """Aplica Bcrypt estrito e migra somente credenciais legadas explícitas."""
+        valido, mensagem, linha = self._validar_credenciais(identifier, password)
+        if valido or mensagem != LEGACY_PASSWORD_MESSAGE:
+            return valido, mensagem, linha
+        return self._migrar_senha_legada(identifier, password)
+
+    def _migrar_senha_legada(
+        self, identifier: str, password: str
+    ) -> tuple[bool, str, Any]:
+        """Converte a senha atual para Bcrypt e exige sua troca antes do acesso."""
+        try:
+            db = get_db()
+            df_users = db.get_users_dataframe()
+            identifier_clean = normalizar_identificador_usuario(identifier)
+            user_mask = _mascara_por_login_re_ou_user(df_users, identifier_clean)
+            if user_mask is None:
+                return False, "Usuário ou senha incorretos.", None
+            matched_user = df_users[user_mask]
+            if matched_user.empty:
+                return False, "Usuário ou senha incorretos.", None
+
+            linha = matched_user.iloc[0]
+            if not validar_senha_legada(linha.get("Pass", ""), password):
+                return False, "Usuário ou senha incorretos.", None
+
+            identificador_real = normalizar_identificador_usuario(
+                _texto_campo(linha, "Login RE", "User")
+            )
+            if not identificador_real:
+                return False, "Não foi possível identificar a conta para migração.", None
+
+            novo_hash = gerar_hash_senha(password, exigir_troca=True)
+            if not db.update_user_password(identificador_real, novo_hash):
+                return False, "Não foi possível migrar a senha. Tente novamente.", None
+
+            linha_migrada = linha.copy()
+            linha_migrada["Pass"] = novo_hash
+            logger.info("Senha legada do usuário %s migrada para Bcrypt.", identificador_real)
+            return True, "Senha migrada. É necessário trocá-la para acessar.", linha_migrada
+        except Exception:
+            logger.exception("Erro ao migrar credencial legada.")
+            return False, "Erro interno ao migrar a senha. Tente novamente.", None
 
     @staticmethod
     def _abrir_sessao(row: Any, exigir_troca: bool = False) -> None:
@@ -248,10 +301,8 @@ class AuthManager:
             if matched_user.empty:
                 return False, "Usuário não encontrado na base de dados."
 
-            # 1. Gera novo Hash Bcrypt com rounds=12
-            bytes_senha = nova_senha.strip().encode("utf-8")
-            salt = bcrypt.gensalt(rounds=12)
-            hash_bcrypt = bcrypt.hashpw(bytes_senha, salt).decode("utf-8")
+            # 1. Gera novo Hash Bcrypt com rounds=12, sem exigir nova troca.
+            hash_bcrypt = gerar_hash_senha(nova_senha)
 
             # 2. Usa Login RE como chave; se estiver vazio, atualiza pelo User.
             linha = matched_user.iloc[0]

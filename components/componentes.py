@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 # ====================================================
 # TIPOS LITERAIS
 # ====================================================
-TemaKPI = Literal["azul", "verde", "vermelho", "laranja", "cinza"]
+TemaKPI = Literal["azul", "verde", "vermelho", "laranja", "cinza", "escuro", "roxo"]
 TipoInsight = Literal["ok", "info", "alerta", "critico", "acao"]
 
 BaseFormatter = str | Callable[[object], str]
@@ -106,6 +106,8 @@ _TEMA_CORES: dict[str, str] = {
     "vermelho": COR_ALERTA,
     "laranja": COR_SECUNDARIA,
     "cinza": COR_NEUTRO,
+    "escuro": "#172B3A",
+    "roxo": "#6D28D9",
 }
 
 #: Fundos suaves usados quando ``render_kpi(colorida=True)``.
@@ -115,6 +117,8 @@ _FUNDO_KPI: dict[str, str] = {
     "vermelho": "#FDECEA",
     "laranja": "#FFF3E4",
     "cinza": "#F3F5F7",
+    "escuro": "#E2E8F0",
+    "roxo": "#F3E8FF",
 }
 
 _INSIGHT_CONFIG: dict[str, tuple[str, str, str, str]] = {
@@ -632,6 +636,37 @@ def _injetar_css_global() -> None:
         font-family: var(--font-texto) !important; font-size: 12px;
         color: var(--cor-texto-3); margin-top: 6px; font-weight: 400;
     }}
+    .kpi-card {{ position: relative; height: 100%; }}
+    .kpi-card-compact {{
+        padding: 12px 14px; margin-bottom: 8px; border-left-width: 3px;
+        border-radius: var(--radius-sm);
+    }}
+    .kpi-card-compact .kpi-label {{ font-size: 10px; letter-spacing: 0.05em; }}
+    .kpi-card-compact .kpi-value {{ font-size: 20px; line-height: 1.2; margin-top: 4px; }}
+    .kpi-card-compact .kpi-sub {{ font-size: 11px; margin-top: 2px; }}
+    .kpi-label {{ position: relative; display: flex; align-items: center; gap: 6px; }}
+    .kpi-help {{
+        cursor: help; display: inline-flex; align-items: center; justify-content: center;
+        width: 18px; height: 18px; margin-left: auto; border-radius: 50%;
+        color: var(--cor-texto-3); background: #E2E8F0; font-size: 11px; flex: 0 0 auto;
+    }}
+    .kpi-help:focus {{ outline: 3px solid #F37C04; outline-offset: 2px; }}
+    .kpi-tooltip {{
+        visibility: hidden; opacity: 0; position: absolute; z-index: 1000;
+        left: 0; bottom: calc(100% + 10px); width: max-content; max-width: 280px;
+        padding: 9px 12px; border-radius: 8px; background: #1E293B; color: #F8FAFC;
+        font-family: var(--font-texto); font-size: 12px; font-weight: 500;
+        line-height: 1.45; text-transform: none; letter-spacing: normal;
+        box-shadow: 0 8px 24px rgba(15,23,42,0.25); transition: opacity 0.15s ease;
+        pointer-events: none;
+    }}
+    .kpi-help:hover + .kpi-tooltip,
+    .kpi-help:focus + .kpi-tooltip {{ visibility: visible; opacity: 1; }}
+    @media (prefers-reduced-motion: reduce) {{
+        .kpi-card {{ transition: none; }}
+        .kpi-card:hover {{ transform: none; }}
+        .kpi-tooltip {{ transition: none; }}
+    }}
 
     .section-header {{
         display: flex; align-items: center; gap: 12px; margin: 32px 0 16px 0;
@@ -820,6 +855,68 @@ def render_section_header(icon: str, title: str, badge: str = "") -> None:
     )
 
 
+def kpi_card_html(
+    label: str,
+    valor: str,
+    sub: str = "",
+    tema: TemaKPI = "azul",
+    *,
+    delta: str = "",
+    delta_tipo: Literal["up", "down", "neutral", "none"] = "none",
+    colorida: bool = False,
+    icone: str = "",
+    tooltip: str = "",
+    compacto: bool = False,
+) -> str:
+    """Gera o card único de KPI, com texto escapado e ajuda acessível."""
+    cor = _resolver_cor_tema(tema)
+    fundo = _FUNDO_KPI.get(tema, "#FFFFFF") if colorida else "#FFFFFF"
+    cores_delta = {
+        "up": COR_SUCESSO,
+        "down": COR_ALERTA,
+        "neutral": COR_NEUTRO,
+        "none": COR_TEXTO_3,
+    }
+    setas = {"up": "▲", "down": "▼", "neutral": "■", "none": ""}
+    cor_delta = cores_delta.get(delta_tipo, COR_TEXTO_3)
+    seta = setas.get(delta_tipo, "")
+    delta_html = ""
+    if delta:
+        delta_html = (
+            f'<div class="kpi-delta" style="font-family:{FONTE_TEXTO};font-size:12px;'
+            f'color:{cor_delta};font-weight:700;margin-top:8px;'
+            f'font-variant-numeric:tabular-nums;">{seta} {html.escape(str(delta))}</div>'
+        )
+
+    icone_html = (
+        f'<span aria-hidden="true">{html.escape(icone)}</span>' if icone else ""
+    )
+    ajuda_html = ""
+    if tooltip:
+        texto_ajuda = html.escape(str(tooltip))
+        ajuda_html = (
+            f'<span class="kpi-help" tabindex="0" role="note" '
+            f'aria-label="Ajuda: {texto_ajuda}">ⓘ</span>'
+            f'<span class="kpi-tooltip" role="tooltip">{texto_ajuda}</span>'
+        )
+    aria_label = html.escape(
+        " — ".join(str(parte) for parte in (label, valor, sub) if str(parte).strip()),
+        quote=True,
+    )
+    classes = "kpi-card kpi-card-compact" if compacto else "kpi-card"
+    return textwrap.dedent(
+        f"""
+        <div class="{classes}" style="border-left-color:{cor};background:{fundo};"
+             role="group" aria-label="{aria_label}">
+            <div class="kpi-label">{icone_html}<span>{html.escape(str(label))}</span>{ajuda_html}</div>
+            <div class="kpi-value" style="color:{cor};">{html.escape(str(valor))}</div>
+            {delta_html}
+            <div class="kpi-sub">{html.escape(str(sub))}</div>
+        </div>
+        """
+    ).strip()
+
+
 def render_kpi(
     col: Any,
     label: str,
@@ -830,62 +927,40 @@ def render_kpi(
     delta: str = "",
     delta_tipo: Literal["up", "down", "neutral", "none"] = "none",
     colorida: bool = False,
+    icone: str = "",
+    tooltip: str = "",
 ) -> None:
-    """Card de KPI do design system.
-
-    ``delta`` e ``delta_tipo`` são opcionais: quando informados, o desvio é
-    exibido logo abaixo do valor principal com a cor semântica correspondente.
-    ``colorida`` aplica um leve tingimento de fundo na cor do tema.
-    """
-    cor = _resolver_cor_tema(tema)
-    fundo = _FUNDO_KPI.get(tema, "#FFFFFF") if colorida else "#FFFFFF"
-
-    delta_html = ""
-    if delta:
-        cores_delta = {
-            "up": COR_SUCESSO,
-            "down": COR_ALERTA,
-            "neutral": COR_NEUTRO,
-            "none": COR_TEXTO_3,
-        }
-        setas = {"up": "▲", "down": "▼", "neutral": "■", "none": ""}
-        cor_delta = cores_delta.get(delta_tipo, COR_TEXTO_3)
-        seta = setas.get(delta_tipo, "")
-        delta_html = (
-            f'<div class="kpi-delta" style="font-family:{FONTE_TEXTO};font-size:12px;'
-            f'color:{cor_delta};font-weight:700;margin-top:8px;'
-            f'font-variant-numeric:tabular-nums;">{seta} {html.escape(str(delta))}</div>'
+    """Renderiza o KPI padrão; ``tooltip`` funciona com mouse e teclado."""
+    col.html(
+        kpi_card_html(
+            label,
+            valor,
+            sub,
+            tema,
+            delta=delta,
+            delta_tipo=delta_tipo,
+            colorida=colorida,
+            icone=icone,
+            tooltip=tooltip,
         )
-
-    # st.html bypasses Markdown's block parsing, which can turn nested divs
-    # into literal code blocks (the issue seen in the Consultivo dashboard).
-    card_html = textwrap.dedent(
-        f"""
-        <div class="kpi-card" style="border-left-color:{cor};background:{fundo};">
-            <div class="kpi-label">{html.escape(str(label))}</div>
-            <div class="kpi-value" style="color:{cor};">{html.escape(str(valor))}</div>
-            {delta_html}
-            <div class="kpi-sub">{html.escape(str(sub))}</div>
-        </div>
-        """
-    ).strip()
-    col.html(card_html)
+    )
 
 
 def render_kpi_sm(
-    container: Any, label: str, valor: str, sub: str = "", tema: TemaKPI = "azul"
+    container: Any,
+    label: str,
+    valor: str,
+    sub: str = "",
+    tema: TemaKPI = "azul",
+    *,
+    tooltip: str = "",
 ) -> None:
-    cor = _resolver_cor_tema(tema)
-    card_html = textwrap.dedent(
-        f"""
-        <div style="background:white;border-radius:var(--radius-sm);padding:12px 14px;border:1px solid var(--cor-borda);border-left:3px solid {cor};margin-bottom:8px;box-shadow:var(--shadow-sm);">
-            <div style="font-family:{FONTE_TEXTO};font-size:10px;color:var(--cor-texto-3);text-transform:uppercase;letter-spacing:0.05em;font-weight:700;">{html.escape(str(label))}</div>
-            <div style="font-family:{FONTE_TITULO};font-size:20px;color:{cor};font-weight:800;line-height:1.2;margin-top:4px;font-variant-numeric:tabular-nums;">{html.escape(str(valor))}</div>
-            <div style="font-family:{FONTE_TEXTO};font-size:11px;color:var(--cor-texto-3);margin-top:2px;">{html.escape(str(sub))}</div>
-        </div>
-        """
-    ).strip()
-    container.html(card_html)
+    """Variante compacta do mesmo KPI acessível, sem gerar HTML alternativo."""
+    container.html(
+        kpi_card_html(
+            label, valor, sub, tema, tooltip=tooltip, compacto=True
+        )
+    )
 
 
 def render_insight(msg: str, tipo: TipoInsight = "info") -> None:

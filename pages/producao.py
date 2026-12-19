@@ -9,16 +9,34 @@ from typing import Any, cast
 
 import numpy as np
 import pandas as pd
+import plotly.express as px
 import plotly.graph_objects as go
 import requests
 import streamlit as st
 
+from components.filtros import render_filtro_periodo
 from utils._config import (
     get_producao_dois_meses_atras_spreadsheet_id,
     get_producao_mes_anterior_spreadsheet_id,
     get_producao_spreadsheet_id,
 )
 from utils._datasources import carregar_base_producao as carregar_base_producao_fonte
+from utils._periods import (
+    PERSONALIZADO,
+    TODOS,
+    Periodo,
+    filtrar_mes_anterior_equivalente,
+    filtrar_periodo,
+    formatar_periodo,
+    limites_periodo,
+)
+from utils._periods import converter_data as converter_data_compartilhada
+from utils._production_processing import (
+    calcular_cenarios_metas as calcular_cenarios_metas_compartilhado,
+)
+from utils._production_processing import (
+    calcular_contexto_geral as calcular_contexto_geral_compartilhado,
+)
 
 # ====================================================
 # 1. CONFIGURAÇÃO DA PÁGINA
@@ -49,8 +67,10 @@ try:
         aplicar_estilo,
         aplicar_tema_claro,
         injetar_css_menu_nomes,
+        kpi_card_html,
         render_hero_totale_1,
         render_insight,
+        render_kpi,
         render_section_header,
         render_sidebar_portal,
     )
@@ -398,24 +418,7 @@ class Utilitarios:
 
     @staticmethod
     def converter_data(series: pd.Series) -> pd.Series:
-        if pd.api.types.is_datetime64_any_dtype(series):
-            return series
-        s = series.astype(str).str.strip()
-        validos = s[~s.str.lower().isin(["", "nan", "nat", "none"])]
-        if validos.empty:
-            return pd.to_datetime(series, errors="coerce")
-        if validos.str.match(r"^\d{4}-\d{1,2}-\d{1,2}").mean() > 0.6:
-            return pd.to_datetime(s, errors="coerce")
-        partes = validos.str.extract(r"^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$")
-        if partes.empty or partes[0].isna().all():
-            return pd.to_datetime(s, errors="coerce", dayfirst=True)
-        p1 = pd.to_numeric(partes[0], errors="coerce")
-        p2 = pd.to_numeric(partes[1], errors="coerce")
-        if (p1 > 12).any():
-            return pd.to_datetime(s, errors="coerce", dayfirst=True)
-        if (p2 > 12).any():
-            return pd.to_datetime(s, errors="coerce", dayfirst=False)
-        return pd.to_datetime(s, errors="coerce", dayfirst=True)
+        return converter_data_compartilhada(series)
 
     @staticmethod
     def normalizar_pontos(series: pd.Series) -> pd.Series:
@@ -600,49 +603,11 @@ class ProcessamentoDados:
         serie_diaria: pd.Series,
         pontos_atuais: float,
         dias_restantes: int,
+        periodo: Periodo | None = None,
     ) -> dict[str, float]:
-        """Taxas diárias (pts/dia) dos três cenários do fechamento.
-
-        * **provável**: média dos dias com O.S. (mesmo critério do card de
-          projeção do topo);
-        * **conservador**: mediana dos últimos 14 dias corridos, incluindo
-          dias sem produção como zero;
-        * **otimista**: melhor janela de 7 dias corridos das últimas 4 semanas.
-        """
-        if serie_diaria is None or serie_diaria.empty:
-            return {"provavel": 0.0, "conservador": 0.0, "otimista": 0.0}
-
-        serie = pd.Series(serie_diaria, dtype=float).dropna()
-        serie.index = pd.to_datetime(serie.index)
-        serie = serie.sort_index()
-        if serie.empty:
-            return {"provavel": 0.0, "conservador": 0.0, "otimista": 0.0}
-
-        com_producao = serie[serie > 0]
-        provavel = float(com_producao.mean()) if not com_producao.empty else 0.0
-
-        fim = serie.index.max().normalize()
-        inicio_14 = fim - pd.Timedelta(days=13)
-        janela_14 = serie.loc[
-            (serie.index >= inicio_14) & (serie.index <= fim)
-        ].reindex(pd.date_range(inicio_14, fim, freq="D"), fill_value=0.0)
-        conservador = float(janela_14.median()) if not janela_14.empty else 0.0
-
-        inicio_28 = fim - pd.Timedelta(days=27)
-        janela_28 = serie.loc[
-            (serie.index >= inicio_28) & (serie.index <= fim)
-        ].reindex(pd.date_range(inicio_28, fim, freq="D"), fill_value=0.0)
-        if len(janela_28) >= 7:
-            melhor_semana = float(janela_28.rolling(7).sum().max())
-        else:
-            melhor_semana = float(janela_28.sum())
-        otimista = melhor_semana / 7.0
-
-        return {
-            "provavel": provavel,
-            "conservador": conservador,
-            "otimista": otimista,
-        }
+        return calcular_cenarios_metas_compartilhado(
+            serie_diaria, pontos_atuais, dias_restantes, periodo
+        )
 
     @staticmethod
     def projetar_por_cenario(
@@ -722,27 +687,9 @@ class ProcessamentoDados:
         col_tec: str | None,
         identidade: str | None,
     ) -> tuple[float, int, int | None]:
-        pontos_globais = float(df_global[col_pontos].sum())
-        if not col_tec or col_tec not in df_global.columns or not identidade:
-            return pontos_globais, 0, None
-        try:
-            serie_tec = df_global[col_tec].astype(str).str.strip().str.upper()
-            ranking = (
-                df_global.assign(__tec=serie_tec)
-                .groupby("__tec")[col_pontos]
-                .sum()
-                .sort_values(ascending=False)
-            )
-            total_tecnicos = len(ranking)
-            ident = identidade.strip().upper()
-            posicao: int | None = None
-            if ident in ranking.index:
-                loc = ranking.index.get_loc(ident)
-                if isinstance(loc, (int, np.integer)):
-                    posicao = int(loc) + 1
-            return pontos_globais, total_tecnicos, posicao
-        except Exception:
-            return pontos_globais, 0, None
+        return calcular_contexto_geral_compartilhado(
+            df_global, col_pontos, col_tec, identidade
+        )
 
 
 _TEMAS_CARD = {
@@ -793,18 +740,15 @@ def _criar_card_tooltip(
     icone: str = "",
     tooltip: str = "",
 ) -> str:
-    cores = _TEMAS_CARD.get(tema, _TEMAS_CARD["azul"])
-    html_tooltip = f'<div class="tooltip-premium">{tooltip}</div>' if tooltip else ""
-    return textwrap.dedent(
-        f"""
-    <div class="card-premium" style="background:{cores['fundo']};padding:20px;border-radius:10px; border-left:5px solid {cores['borda']}; box-shadow:0 4px 6px rgba(0,0,0,0.05); height:100%;display:flex;flex-direction:column; justify-content:center; transition:transform 0.2s, box-shadow 0.2s;" onmouseover="this.style.transform='translateY(-3px)'; this.style.boxShadow='0 8px 15px rgba(0,0,0,0.1)';" onmouseout="this.style.transform='translateY(0)'; this.style.boxShadow='0 4px 6px rgba(0,0,0,0.05)';">
-        <p style="margin:0;font-size:14px;color:{cores['titulo']};font-weight:700;">{icone} {titulo}</p>
-        <h2 style="margin:5px 0 0;color:{cores['texto']};font-weight:900;font-size:32px;">{valor}</h2>
-        <p style="margin:5px 0 0;font-size:12px;color:{'#94A3B8' if tema == 'escuro' else '#64748B'};font-weight:600;">{subtitulo}</p>
-        {html_tooltip}
-    </div>
-        """
-    ).strip()
+    return kpi_card_html(
+        titulo,
+        valor,
+        subtitulo,
+        tema,
+        colorida=True,
+        icone=icone,
+        tooltip=tooltip,
+    )
 
 
 # ====================================================
@@ -977,74 +921,45 @@ if col_data_ant:
 # ====================================================
 # 11. FILTROS DE PERÍODO
 # ====================================================
+limites_atuais = limites_periodo(df_prod, col_data)
+if limites_atuais is None:
+    render_insight(
+        "A base de produção não possui uma coluna de data válida. "
+        "Os comparativos por período ficam indisponíveis até corrigir a fonte.",
+        "alerta",
+    )
+    st.stop()
+
+min_date = limites_atuais[0]
+max_date = max(limites_atuais[1], datetime.date.today())
+inicio_inicial = st.session_state.get("filtro_data_inicio", min_date)
+fim_inicial = st.session_state.get("filtro_data_fim", max_date)
+inicio_inicial = max(min_date, min(inicio_inicial, max_date))
+fim_inicial = max(min_date, min(fim_inicial, max_date))
+if inicio_inicial > fim_inicial:
+    inicio_inicial, fim_inicial = min_date, max_date
+atalho_inicial = (
+    TODOS
+    if (inicio_inicial, fim_inicial) == (min_date, max_date)
+    else PERSONALIZADO
+)
+
 with st.container(border=True):
     render_section_header("🎯", "Filtro de Período")
-    mask_data = pd.Series(True, index=df_prod.index)
+    periodo_atual = render_filtro_periodo(
+        "producao_periodo",
+        min_date,
+        max_date,
+        prefixo_query="producao",
+        valor_inicial=Periodo(inicio_inicial, fim_inicial, atalho_inicial),
+        incluir_todos=True,
+    )
 
-    if (
-        col_data
-        and col_data in df_prod.columns
-        and not df_prod[col_data].dropna().empty
-    ):
-        min_date = df_prod[col_data].dropna().min()
-        max_date = max(df_prod[col_data].dropna().max(), datetime.date.today())
-
-        default_ini = st.session_state.get("filtro_data_inicio", min_date)
-        default_fim = st.session_state.get("filtro_data_fim", max_date)
-        default_ini = max(min_date, min(default_ini, max_date))
-        default_fim = max(min_date, min(default_fim, max_date))
-
-        c1, c2, c3 = st.columns([1.2, 1.2, 1.6])
-        with c1:
-            data_inicio = st.date_input(
-                "📅 Data inicial",
-                value=default_ini,
-                min_value=min_date,
-                max_value=max_date,
-                format="DD/MM/YYYY",
-                key="data_inicio_input",
-            )
-        with c2:
-            data_fim = st.date_input(
-                "📅 Data final",
-                value=default_fim,
-                min_value=min_date,
-                max_value=max_date,
-                format="DD/MM/YYYY",
-                key="data_fim_input",
-            )
-        with c3:
-            st.write("")
-            st.write("")
-            b1, b2, b3 = st.columns(3)
-            if b1.button("Hoje", width="stretch"):
-                st.session_state["filtro_data_inicio"] = max_date
-                st.session_state["filtro_data_fim"] = max_date
-                st.rerun()
-            if b2.button("7 dias", width="stretch"):
-                st.session_state["filtro_data_inicio"] = max(
-                    min_date, max_date - timedelta(days=6)
-                )
-                st.session_state["filtro_data_fim"] = max_date
-                st.rerun()
-            if b3.button("Mês", width="stretch"):
-                st.session_state["filtro_data_inicio"] = max(
-                    min_date, max_date.replace(day=1)
-                )
-                st.session_state["filtro_data_fim"] = max_date
-                st.rerun()
-
-        if data_inicio > data_fim:
-            render_insight(
-                "A **data inicial** não pode ser maior que a **data final**.", "alerta"
-            )
-            st.stop()
-
-        mask_data &= (df_prod[col_data] >= data_inicio) & (
-            df_prod[col_data] <= data_fim
-        )
-
-    df_tec_prod = df_prod[mask_data].copy()
+st.session_state["filtro_data_inicio"] = periodo_atual.inicio
+st.session_state["filtro_data_fim"] = periodo_atual.fim
+df_tec_prod = filtrar_periodo(
+    df_prod, col_data, periodo_atual.inicio, periodo_atual.fim
+)
 
 if df_tec_prod.empty:
     st.info("💡 Nenhuma produção encontrada para o período selecionado.")
@@ -1097,60 +1012,89 @@ elif col_pontos:
 t_os = len(df_tec_prod)
 t_pontos = pontos_prod + pontos_gpon
 
+df_mes_ant_comparacao, periodo_mes_anterior = filtrar_mes_anterior_equivalente(
+    df_prod_mes_ant, col_data_ant, periodo_atual
+)
+comparacao_anterior_disponivel = (
+    periodo_mes_anterior is not None and not df_mes_ant_comparacao.empty
+)
+comparacao_anterior_completa = bool(
+    comparacao_anterior_disponivel
+    and periodo_mes_anterior is not None
+    and periodo_mes_anterior.dias_inclusivos == periodo_atual.dias_inclusivos
+)
+if comparacao_anterior_completa and periodo_mes_anterior is not None:
+    texto_comparacao_anterior = (
+        f"Período comparado: {formatar_periodo(periodo_mes_anterior)} "
+        f"({periodo_mes_anterior.dias_inclusivos} dias, equivalente ao filtro atual)."
+    )
+elif comparacao_anterior_disponivel and periodo_mes_anterior is not None:
+    texto_comparacao_anterior = (
+        f"Comparação parcial: {formatar_periodo(periodo_mes_anterior)} cobre "
+        f"{periodo_mes_anterior.dias_inclusivos} de {periodo_atual.dias_inclusivos} "
+        "dias do recorte equivalente; a variação percentual não é exibida."
+    )
+elif df_prod_mes_ant.empty:
+    texto_comparacao_anterior = "Base do mês anterior indisponível para comparação."
+else:
+    texto_comparacao_anterior = (
+        "A base do mês anterior não possui dados no período equivalente ao filtro atual."
+    )
+
 # Cálculo de pontos do mês anterior (Prod + Gpon)
 pontos_prod_mes_ant = 0.0
 pontos_gpon_mes_ant = 0.0
 pontos_mes_anterior = 0.0
 t_os_mes_anterior = 0
 
-if not df_prod_mes_ant.empty:
+if not df_mes_ant_comparacao.empty:
     col_pontos_ant = Utilitarios.buscar_coluna(
-        df_prod_mes_ant, ["PONTOS", "PONTO", "PTS", "PONTUACAO", "PREVIA"]
+        df_mes_ant_comparacao, ["PONTOS", "PONTO", "PTS", "PONTUACAO", "PREVIA"]
     )
     if col_pontos_ant:
-        df_prod_mes_ant[col_pontos_ant] = Utilitarios.normalizar_pontos(
-            df_prod_mes_ant[col_pontos_ant]
+        df_mes_ant_comparacao[col_pontos_ant] = Utilitarios.normalizar_pontos(
+            df_mes_ant_comparacao[col_pontos_ant]
         )
 
-    t_os_mes_anterior = len(df_prod_mes_ant)
+    t_os_mes_anterior = len(df_mes_ant_comparacao)
 
     col_prod_ant = Utilitarios.buscar_coluna(
-        df_prod_mes_ant, ["PONTOS_PROD", "PROD_PONTOS", "PONTOS PROD"]
+        df_mes_ant_comparacao, ["PONTOS_PROD", "PROD_PONTOS", "PONTOS PROD"]
     )
     col_gpon_ant = Utilitarios.buscar_coluna(
-        df_prod_mes_ant, ["PONTOS_GPON", "GPON_PONTOS", "PONTOS GPON"]
+        df_mes_ant_comparacao, ["PONTOS_GPON", "GPON_PONTOS", "PONTOS GPON"]
     )
     col_origem_ant = Utilitarios.buscar_coluna(
-        df_prod_mes_ant, ["ORIGEM", "TIPO", "SISTEMA", "FONTE", "TIPO_OS", "__ORIGEM__"]
+        df_mes_ant_comparacao, ["ORIGEM", "TIPO", "SISTEMA", "FONTE", "TIPO_OS", "__ORIGEM__"]
     )
 
     if col_prod_ant and col_gpon_ant:
-        df_prod_mes_ant[col_prod_ant] = Utilitarios.normalizar_pontos(
-            df_prod_mes_ant[col_prod_ant]
+        df_mes_ant_comparacao[col_prod_ant] = Utilitarios.normalizar_pontos(
+            df_mes_ant_comparacao[col_prod_ant]
         )
-        df_prod_mes_ant[col_gpon_ant] = Utilitarios.normalizar_pontos(
-            df_prod_mes_ant[col_gpon_ant]
+        df_mes_ant_comparacao[col_gpon_ant] = Utilitarios.normalizar_pontos(
+            df_mes_ant_comparacao[col_gpon_ant]
         )
-        pontos_prod_mes_ant = float(df_prod_mes_ant[col_prod_ant].sum())
-        pontos_gpon_mes_ant = float(df_prod_mes_ant[col_gpon_ant].sum())
+        pontos_prod_mes_ant = float(df_mes_ant_comparacao[col_prod_ant].sum())
+        pontos_gpon_mes_ant = float(df_mes_ant_comparacao[col_gpon_ant].sum())
         pontos_mes_anterior = pontos_prod_mes_ant + pontos_gpon_mes_ant
     elif col_origem_ant and col_pontos_ant:
-        origem_series_ant = df_prod_mes_ant[col_origem_ant].astype(str).str.upper()
+        origem_series_ant = df_mes_ant_comparacao[col_origem_ant].astype(str).str.upper()
         mask_prod_ant = origem_series_ant.str.contains("PROD", na=False)
         mask_gpon_ant = origem_series_ant.str.contains("GPON", na=False)
         pontos_prod_mes_ant = float(
-            df_prod_mes_ant.loc[mask_prod_ant, col_pontos_ant].sum()
+            df_mes_ant_comparacao.loc[mask_prod_ant, col_pontos_ant].sum()
         )
         pontos_gpon_mes_ant = float(
-            df_prod_mes_ant.loc[mask_gpon_ant, col_pontos_ant].sum()
+            df_mes_ant_comparacao.loc[mask_gpon_ant, col_pontos_ant].sum()
         )
         outros_ant = float(
-            df_prod_mes_ant.loc[~(mask_prod_ant | mask_gpon_ant), col_pontos_ant].sum()
+            df_mes_ant_comparacao.loc[~(mask_prod_ant | mask_gpon_ant), col_pontos_ant].sum()
         )
         pontos_gpon_mes_ant += outros_ant
         pontos_mes_anterior = pontos_prod_mes_ant + pontos_gpon_mes_ant
     elif col_pontos_ant:
-        pontos_mes_anterior = float(df_prod_mes_ant[col_pontos_ant].sum())
+        pontos_mes_anterior = float(df_mes_ant_comparacao[col_pontos_ant].sum())
 
 # Dias úteis (Segunda a Sábado, sem domingos e sem feriados)
 dias_brutos, dias_seguros, data_ref, dias_passados = Utilitarios.calcular_dias_uteis(
@@ -1197,9 +1141,28 @@ if col_projeto and col_projeto in df_tec_prod.columns:
         projeto_tecnico = None
 
 pontos_projeto = 0.0
+contexto_global_disponivel = False
 
 if col_pontos and col_pontos in df_raw.columns:
-    df_global = df_raw.copy()
+    col_data_global = Utilitarios.buscar_coluna(
+        df_raw,
+        ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"],
+    )
+    try:
+        df_global = filtrar_periodo(
+            df_raw,
+            col_data_global,
+            periodo_atual.inicio,
+            periodo_atual.fim,
+        )
+        contexto_global_disponivel = True
+    except ValueError:
+        df_global = df_raw.iloc[0:0].copy()
+        render_insight(
+            "A base completa não possui data válida; ranking, share e média da "
+            "operação ficam indisponíveis neste recorte.",
+            "alerta",
+        )
     df_global[col_pontos] = Utilitarios.normalizar_pontos(df_global[col_pontos])
     pontos_globais = float(df_global[col_pontos].sum())
     t_os_global = len(df_global)
@@ -1219,13 +1182,31 @@ if col_pontos and col_pontos in df_raw.columns:
 classe_share, txt_share = Utilitarios.calcular_share(t_pontos, pontos_projeto)
 media_os_geral = pontos_globais / t_os_global if t_os_global > 0 else 0.0
 classe_var, txt_var = Utilitarios.calcular_variacao(media_pontos, media_os_geral)
+if not contexto_global_disponivel:
+    txt_share = "—"
+    txt_var = "S/D"
 icone_var = {"positiva": "⬆️", "negativa": "⬇️"}.get(classe_var, "➖")
 
-# Variação Mês Anterior vs Atual
-classe_var_mes, txt_var_mes = Utilitarios.calcular_variacao(
-    t_pontos, pontos_mes_anterior
+# Variação somente quando os dois recortes têm a mesma cobertura temporal.
+if not comparacao_anterior_disponivel:
+    classe_var_mes, txt_var_mes, icone_var_mes = "neutra", "Sem base", "—"
+elif not comparacao_anterior_completa:
+    classe_var_mes, txt_var_mes, icone_var_mes = "neutra", "Parcial", "⚠️"
+else:
+    classe_var_mes, txt_var_mes = Utilitarios.calcular_variacao(
+        t_pontos, pontos_mes_anterior
+    )
+    icone_var_mes = {"positiva": "⬆️", "negativa": "⬇️"}.get(
+        classe_var_mes, "➖"
+    )
+texto_pontos_anterior = (
+    Utilitarios.formatar_numero(pontos_mes_anterior, 2)
+    if comparacao_anterior_disponivel
+    else "—"
 )
-icone_var_mes = {"positiva": "⬆️", "negativa": "⬇️"}.get(classe_var_mes, "➖")
+texto_os_anterior = (
+    f"{t_os_mes_anterior} O.S." if comparacao_anterior_disponivel else "—"
+)
 
 serie_diaria_metas = (
     df_tec_prod.groupby(col_data)[col_pontos].sum().sort_index()
@@ -1233,7 +1214,7 @@ serie_diaria_metas = (
     else pd.Series(dtype=float)
 )
 cenarios_metas = ProcessamentoDados.calcular_cenarios_metas(
-    serie_diaria_metas, t_pontos, dias_brutos
+    serie_diaria_metas, t_pontos, dias_brutos, periodo=periodo_atual
 )
 df_metas = ProcessamentoDados.calcular_painel_metas(
     t_pontos, dias_brutos, cenarios=cenarios_metas
@@ -1293,8 +1274,9 @@ else:
 # 13. NAVEGAÇÃO ORGANIZADA POR ASSUNTO
 # ====================================================
 st.caption(
-    "Resumo, metas e evolução ficam em abas; o filtro de período acima vale "
-    "para todos os números desta página."
+    "Os cards, tabelas e gráficos principais usam o filtro acima. "
+    "Competências históricas e comparações semanais possuem recortes próprios, "
+    "sempre identificados no próprio bloco."
 )
 tab_resumo, tab_metas, tab_evolucao, tab_historico, tab_mix_servicos, tab_ultimos_meses = st.tabs(
     ["📊 Resumo", "🎯 Metas e Cenários", "📈 Minha Evolução", "🧾 Histórico das minhas O.S.", "🧰 Mix de Serviços", "🗓️ Últimos 3 meses"]
@@ -1369,7 +1351,7 @@ with tab_resumo:
             else "Participação no total"
         )
         tip_share = (
-            f"Seus pontos ÷ pontos totais do projeto <b>{projeto_tecnico}</b>. "
+            f"Seus pontos ÷ pontos totais do projeto {projeto_tecnico}. "
             f"Total do projeto: {Utilitarios.formatar_numero(pontos_projeto, 2)} pts."
             if projeto_tecnico
             else "Seus pontos ÷ pontos totais da operação"
@@ -1409,12 +1391,47 @@ with tab_resumo:
             ),
             unsafe_allow_html=True,
         )
+    st.markdown("##### ↔️ Comparativo com o mês anterior")
+    comp_kpi, comp_detalhe = st.columns([1, 2])
+    tema_comparacao = (
+        "verde"
+        if classe_var_mes == "positiva"
+        else "vermelho"
+        if classe_var_mes == "negativa"
+        else "cinza"
+    )
+    render_kpi(
+        comp_kpi,
+        "Variação de pontos",
+        f"{icone_var_mes} {txt_var_mes}",
+        f"{Utilitarios.formatar_numero(t_pontos, 2)} vs "
+        f"{texto_pontos_anterior} pts",
+        tema_comparacao,
+        colorida=True,
+        tooltip=texto_comparacao_anterior,
+    )
+    with comp_detalhe:
+        st.markdown(f"**Recorte atual:** {formatar_periodo(periodo_atual)}")
+        st.markdown(
+            (
+                f"**Pontos no recorte anterior:** {texto_pontos_anterior} pts "
+                f"em {texto_os_anterior}"
+            )
+            if comparacao_anterior_disponivel
+            else "**Pontos no recorte anterior:** —"
+        )
+        st.caption(texto_comparacao_anterior)
+
     # ====================================================
     # HISTÓRICO OPERACIONAL DOS ÚLTIMOS 3 MESES
     # ====================================================
     st.write("")
     with st.container(border=True):
         render_section_header("📅", "Histórico Operacional — Últimos 3 Meses")
+        st.caption(
+            "Recorte próprio: competências cheias, sem aplicar as datas do filtro "
+            "principal. A competência corrente é acumulada somente até a data disponível."
+        )
         if not resumo_3m.empty:
             colunas_mes = st.columns(min(len(resumo_3m), 3))
             for coluna_mes, (_, linha_mes) in zip(colunas_mes, resumo_3m.tail(3).iterrows()):
@@ -1464,18 +1481,19 @@ with tab_metas:
     st.caption(
         f"🗓️ {dias_brutos} dias úteis restantes (referência: "
         f"{pd.Timestamp(data_ref).strftime('%d/%m/%Y')}) · "
-        "projeções consideram o ritmo atual até o fim do mês."
+        "projeções consideram o ritmo atual até o fim do mês. As janelas dos "
+        "cenários são limitadas ao filtro e reduzidas quando ele tem menos dias."
     )
 
     # ── Cenários de fechamento ──
     colunas_cenario = st.columns(3)
     cenario_tipos = (
         ("🟦 Conservador", "conservador", "cinza",
-         "Mediana dos últimos 14 dias (dias sem O.S. = zero)"),
+         "Mediana de até 14 dias corridos dentro do filtro (dias sem O.S. = zero)"),
         ("🟩 Provável", "provavel", "verde",
-         "Média dos dias com O.S., mesmo critério do card do topo"),
+         "Média dos dias com O.S. dentro do filtro, mesmo critério do card do topo"),
         ("🟧 Otimista", "otimista", "laranja",
-         "Melhor janela de 7 dias das últimas 4 semanas"),
+         "Melhor janela de até 7 dias dentro do filtro e das últimas 4 semanas; divisor 7"),
     )
     for coluna, (rotulo, chave, tema, tooltip) in zip(colunas_cenario, cenario_tipos):
         with coluna:
@@ -1659,29 +1677,53 @@ with tab_evolucao:
 
         # Inclui datas sem movimento para diferenciá-las de produção baixa.
         df_tempo[col_data] = pd.to_datetime(df_tempo[col_data]).dt.normalize()
-        if "data_inicio" in locals() and "data_fim" in locals():
-            calendario = pd.DataFrame({col_data: pd.date_range(data_inicio, data_fim, freq="D")})
-            df_tempo = calendario.merge(df_tempo, on=col_data, how="left")
-            df_tempo["Qtd_OS"] = df_tempo["Qtd_OS"].fillna(0).astype(int)
-            df_tempo["Pontos"] = df_tempo["Pontos"].fillna(0.0)
+        calendario = pd.DataFrame(
+            {
+                col_data: pd.date_range(
+                    periodo_atual.inicio, periodo_atual.fim, freq="D"
+                )
+            }
+        )
+        df_tempo = calendario.merge(df_tempo, on=col_data, how="left")
+        df_tempo["Qtd_OS"] = df_tempo["Qtd_OS"].fillna(0).astype(int)
+        df_tempo["Pontos"] = df_tempo["Pontos"].fillna(0.0)
 
-        if "data_fim" in locals():
-            fim_semana = pd.Timestamp(data_fim)
-            inicio_atual = fim_semana - pd.Timedelta(days=6)
-            inicio_anterior = fim_semana - pd.Timedelta(days=13)
-            fim_anterior = fim_semana - pd.Timedelta(days=7)
-            historico_7d = df_prod.copy()
-            if col_pontos in historico_7d.columns:
-                historico_7d[col_pontos] = Utilitarios.normalizar_pontos(historico_7d[col_pontos])
-                datas_hist = pd.to_datetime(historico_7d[col_data], errors="coerce")
-                atual = float(historico_7d.loc[datas_hist.between(inicio_atual, fim_semana), col_pontos].sum())
-                anterior = float(historico_7d.loc[datas_hist.between(inicio_anterior, fim_anterior), col_pontos].sum())
-                variacao_7d = ((atual - anterior) / abs(anterior) * 100) if anterior else None
-                v1, v2, v3 = st.columns(3)
-                v1.metric("Pontos · últimos 7 dias", f"{atual:.2f}")
-                v2.metric("Pontos · 7 dias anteriores", f"{anterior:.2f}")
-                v3.metric("Variação semanal", f"{variacao_7d:+.1f}%" if variacao_7d is not None else "Sem base anterior")
-                st.caption("Comparação usa os 7 dias até a data final selecionada e os 7 dias imediatamente anteriores.")
+        # Este bloco tem um recorte próprio de 14 dias, explicitamente rotulado,
+        # e não deve ser confundido com o filtro principal aplicado ao gráfico.
+        fim_semana = pd.Timestamp(periodo_atual.fim)
+        inicio_atual = fim_semana - pd.Timedelta(days=6)
+        inicio_anterior = fim_semana - pd.Timedelta(days=13)
+        fim_anterior = fim_semana - pd.Timedelta(days=7)
+        historico_7d = df_prod.copy()
+        if col_pontos in historico_7d.columns:
+            historico_7d[col_pontos] = Utilitarios.normalizar_pontos(
+                historico_7d[col_pontos]
+            )
+            datas_hist = pd.to_datetime(historico_7d[col_data], errors="coerce")
+            atual = float(
+                historico_7d.loc[
+                    datas_hist.between(inicio_atual, fim_semana), col_pontos
+                ].sum()
+            )
+            anterior = float(
+                historico_7d.loc[
+                    datas_hist.between(inicio_anterior, fim_anterior), col_pontos
+                ].sum()
+            )
+            variacao_7d = (
+                ((atual - anterior) / abs(anterior) * 100) if anterior else None
+            )
+            v1, v2, v3 = st.columns(3)
+            v1.metric("Pontos · últimos 7 dias", f"{atual:.2f}")
+            v2.metric("Pontos · 7 dias anteriores", f"{anterior:.2f}")
+            v3.metric(
+                "Variação semanal",
+                f"{variacao_7d:+.1f}%" if variacao_7d is not None else "Sem base anterior",
+            )
+            st.caption(
+                "Recorte próprio: comparação dos 7 dias até a data final selecionada "
+                "com os 7 dias imediatamente anteriores; não usa o início do filtro principal."
+            )
 
         st.plotly_chart(
             Graficos.grafico_combo_raiox(
@@ -1745,7 +1787,11 @@ with tab_historico:
 
 with tab_ultimos_meses:
     render_section_header("🗓️", "Minha produção · últimos 3 meses")
-    st.caption("Comparativo pessoal por competência. Inclui somente registros identificados para sua conta e dentro dos três meses-calendário mais recentes.")
+    st.caption(
+        "Recorte próprio: competências cheias dos três meses-calendário mais "
+        "recentes, sem aplicar as datas do filtro principal. A competência corrente "
+        "vai somente até a data disponível; inclui apenas registros da sua conta."
+    )
     if resumo_3m.empty:
         st.info("Não foram encontrados registros com data e pontos nas bases dos últimos três meses.")
     else:
