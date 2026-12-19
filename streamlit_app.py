@@ -272,6 +272,10 @@ def tela_trocar_senha() -> None:
                 "<p style='color:#64748B;font-size:13px;margin-bottom:1.2rem;'>É necessário informar a senha atual para criar uma nova.</p>",
                 unsafe_allow_html=True,
             )
+            st.caption(
+                "Se a conta ainda usar uma senha legada, a validação atual a migrará "
+                "para Bcrypt antes de salvar a nova senha."
+            )
 
             primeiro_acesso = bool(st.session_state.get("force_password_change", False))
             if primeiro_acesso:
@@ -309,7 +313,7 @@ def tela_trocar_senha() -> None:
                 else:
                     with st.spinner("Validando dados..."):
                         is_valid_user, _auth_message = auth.validar_senha(
-                            identifier, old_pass
+                            identifier, old_pass, migrar_legado=True
                         )
 
                     if not is_valid_user:
@@ -322,7 +326,7 @@ def tela_trocar_senha() -> None:
                                 "✅ Senha alterada com sucesso! Redirecionando..."
                             )
                             time.sleep(1.5)
-                            st.session_state["auth_view"] = "login"
+                            auth.logout()
                             st.rerun()
                         else:
                             st.error(f"❌ Erro ao alterar senha: {message}")
@@ -332,7 +336,7 @@ def tela_trocar_senha() -> None:
             unsafe_allow_html=True,
         )
         if st.button("← Voltar para o Login", width="stretch"):
-            st.session_state["auth_view"] = "login"
+            auth.logout()
             st.rerun()
 
 

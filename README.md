@@ -115,10 +115,15 @@ fallback de download. O cálculo oficial continua nas páginas específicas.
 
 ## Produtividade e Painel de Metas
 
-`pages/producao.py` organiza o conteúdo em três abas — **Resumo**, **Metas e
-Cenários** e **Evolução Diária** — mantendo o filtro de período visível acima de
-todas elas. O Resumo reúne os cartões operacionais, contexto/ritmo e histórico
-do mês anterior. A aba de metas mostra três cenários de fechamento
+`pages/producao.py` mantém o filtro de período visível acima das abas de Resumo,
+Metas, Evolução, Histórico, Mix de Serviços e Últimos 3 meses. O seletor comum de
+`components/filtros.py` persiste o recorte nos parâmetros `producao_de`,
+`producao_ate` e `producao_atalho`, permitindo compartilhar a URL. O Resumo usa o
+mesmo recorte no técnico e na operação; o mês anterior equivalente mostra suas
+datas e não apresenta percentual quando a cobertura é parcial. As janelas dos
+cenários são limitadas ao filtro. A comparação semanal de 14 dias e o histórico de
+três competências têm recortes próprios e legendas explícitas: esse histórico usa
+competências cheias, com o mês corrente acumulado até a data disponível. A aba de metas mostra três cenários de fechamento
 (conservador, provável e otimista), os pontos/dia necessários, uma
 classificação simplificada de chance (alta/média/baixa) e os dias úteis
 restantes. Os botões abaixo da tabela abrem as O.S. que compõem o acumulado de
@@ -141,6 +146,14 @@ senha redefinida pelo Admin são marcados para troca obrigatória no primeiro
 acesso: o usuário só entra no portal após validar a senha inicial e salvar uma
 nova senha. O marcador fica junto ao hash na coluna `Pass` e é removido após a
 troca bem-sucedida.
+
+A autenticação comum aceita somente hashes Bcrypt estruturalmente válidos. Senhas
+em texto puro são reconhecidas apenas no caminho explícito de migração: ao
+confirmar a senha legada, o sistema grava imediatamente um Bcrypt com
+`FIRST_LOGIN_PREFIX` e exige a troca antes de liberar o portal. A validação comum
+de `validar_senha()` não migra por padrão; o fluxo de troca usa
+`migrar_legado=True`. Tentativas incorretas não migram a conta nem geram log de
+acesso, e hashes Bcrypt malformados não são tratados como texto puro.
 
 ## Histórico de acessos
 
@@ -178,3 +191,17 @@ na aba Insights, com suas dependências de dados.
 As bases históricas do Admin usam `producao_mes_anterior_spreadsheet_id` e
 `producao_dois_meses_atras_spreadsheet_id` nos Secrets. Atualize esses IDs a cada
 nova competência para manter a janela de três meses alinhada.
+
+O filtro global do Admin usa `admin_de`, `admin_ate`, `admin_atalho` e
+`admin_projeto` na URL. Carga e pré-processamento são isolados por fonte em
+`utils/_admin_processing.py`: se Produção falhar, Consultivos, histórico disponível
+e Logins continuam renderizando, e os blocos dependentes mostram indisponibilidade.
+Um comparativo MTD não interpreta a ausência da fonte atual como zero de produção.
+
+## Testes
+
+Execute `.venv/bin/python -m pytest -q`. A suite inclui testes puros de períodos,
+senhas e cálculos, testes de componentes e smoke tests das páginas com o runtime
+Streamlit. Os smoke tests usam dados fictícios em memória e não leem nem gravam o
+Google Sheets; a migração real e a navegação em navegador devem ser validadas
+separadamente em um ambiente de homologação.

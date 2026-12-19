@@ -5,10 +5,16 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock, patch
 
+import bcrypt
 import pandas as pd
 
-from utils._auth import FIRST_LOGIN_PREFIX, AuthManager
-from utils._config import HEADERS_USERS, USERS_SPREADSHEET_ID, USERS_WORKSHEET_NAME
+from utils._auth import FIRST_LOGIN_PREFIX, LEGACY_PASSWORD_MESSAGE, AuthManager
+from utils._config import (
+    HEADERS_USERS,
+    USERS_SPREADSHEET_ID,
+    USERS_WORKSHEET_NAME,
+    normalizar_identificador_usuario,
+)
 from utils._database import GoogleSheetsDB, _normalizar_colunas_usuarios
 
 
@@ -23,9 +29,21 @@ class FakeUserDatabase:
     def registrar_acesso(self, user_info: dict[str, object]) -> None:
         self.access_logs.append(user_info)
 
+    def update_user_password(self, identifier: str, novo_hash: str) -> bool:
+        ident = normalizar_identificador_usuario(identifier)
+        for coluna in ("Login RE", "User"):
+            mascara = self.users[coluna].map(normalizar_identificador_usuario).eq(ident)
+            if mascara.any():
+                self.users.loc[mascara, "Pass"] = novo_hash
+                return True
+        return False
+
 
 class TestLoginIdentifiers(unittest.TestCase):
     def setUp(self) -> None:
+        self.password_hash = bcrypt.hashpw(
+            b"teste123", bcrypt.gensalt(rounds=4)
+        ).decode("utf-8")
         self.users = pd.DataFrame(
             [
                 {
@@ -33,7 +51,7 @@ class TestLoginIdentifiers(unittest.TestCase):
                     "Login TOA": "Z652293",
                     "Login RE": 8427.0,
                     "User": "AIRON.HENRIQUE",
-                    "Pass": "teste123",
+                    "Pass": self.password_hash,
                     "Perfil": "TÉCNICO",
                 }
             ]
@@ -69,7 +87,7 @@ class TestLoginIdentifiers(unittest.TestCase):
                     {
                         "RE": 8060,
                         "User": "PESSOA.TESTE",
-                        "Pass": "teste123",
+                        "Pass": self.password_hash,
                         "Perfil": "TÉCNICO",
                     }
                 ]
@@ -161,6 +179,88 @@ class TestLoginIdentifiers(unittest.TestCase):
         self.assertFalse(sucesso)
         self.assertEqual(mensagem, "Usuário ou senha incorretos.")
         self.assertIsNone(linha)
+
+    def test_strict_validation_rejects_plaintext_password(self) -> None:
+        legacy_users = self.users.copy()
+        legacy_users["Pass"] = "teste123"
+        with patch(
+            "utils._auth.get_db", return_value=FakeUserDatabase(legacy_users)
+        ):
+            sucesso, mensagem, linha = AuthManager()._validar_credenciais(
+                "8427", "teste123"
+            )
+
+        self.assertFalse(sucesso)
+        self.assertEqual(mensagem, LEGACY_PASSWORD_MESSAGE)
+        self.assertIsNone(linha)
+
+    def test_password_validation_does_not_migrate_legacy_by_default(self) -> None:
+        legacy_users = self.users.copy()
+        legacy_users["Pass"] = "teste123"
+        legacy_db = FakeUserDatabase(legacy_users)
+        with patch("utils._auth.get_db", return_value=legacy_db):
+            valido, mensagem = AuthManager().validar_senha("8427", "teste123")
+
+        self.assertFalse(valido)
+        self.assertEqual(mensagem, LEGACY_PASSWORD_MESSAGE)
+        self.assertEqual(legacy_db.users.loc[0, "Pass"], "teste123")
+        self.assertEqual(legacy_db.access_logs, [])
+
+    def test_login_migrates_legacy_password_and_requires_change(self) -> None:
+        legacy_users = self.users.copy()
+        legacy_users["Pass"] = "teste123"
+        legacy_db = FakeUserDatabase(legacy_users)
+        session: dict[str, object] = {}
+        with (
+            patch("utils._auth.get_db", return_value=legacy_db),
+            patch("utils._auth.st.session_state", session),
+        ):
+            sucesso, _ = AuthManager().login("8427", "teste123")
+
+        self.assertTrue(sucesso)
+        self.assertFalse(session["authenticated"])
+        self.assertTrue(session["force_password_change"])
+        self.assertEqual(legacy_db.access_logs, [])
+        hash_migrado = legacy_db.users.loc[0, "Pass"]
+        self.assertTrue(hash_migrado.startswith(FIRST_LOGIN_PREFIX))
+        self.assertTrue(
+            bcrypt.checkpw(
+                b"teste123", hash_migrado[len(FIRST_LOGIN_PREFIX) :].encode("utf-8")
+            )
+        )
+
+        with patch("utils._auth.get_db", return_value=legacy_db):
+            valido_depois, _, _ = AuthManager()._validar_credenciais(
+                "8427", "teste123"
+            )
+        self.assertTrue(valido_depois)
+
+    def test_wrong_legacy_password_is_not_migrated(self) -> None:
+        legacy_users = self.users.copy()
+        legacy_users["Pass"] = "teste123"
+        legacy_db = FakeUserDatabase(legacy_users)
+        with patch("utils._auth.get_db", return_value=legacy_db):
+            sucesso, _ = AuthManager().login("8427", "senha errada")
+
+        self.assertFalse(sucesso)
+        self.assertEqual(legacy_db.users.loc[0, "Pass"], "teste123")
+        self.assertEqual(legacy_db.access_logs, [])
+
+    def test_new_password_completes_legacy_migration(self) -> None:
+        legacy_users = self.users.copy()
+        legacy_users["Pass"] = "teste123"
+        legacy_db = FakeUserDatabase(legacy_users)
+        with patch("utils._auth.get_db", return_value=legacy_db):
+            valido, _ = AuthManager().validar_senha(
+                "8427", "teste123", migrar_legado=True
+            )
+            self.assertTrue(valido)
+            atualizado, _ = AuthManager().update_password("8427", "novaSenha123")
+
+        self.assertTrue(atualizado)
+        hash_final = legacy_db.users.loc[0, "Pass"]
+        self.assertFalse(hash_final.startswith(FIRST_LOGIN_PREFIX))
+        self.assertTrue(bcrypt.checkpw(b"novaSenha123", hash_final.encode("utf-8")))
 
     def test_keeps_toa_and_re_separate_in_the_session(self) -> None:
         session: dict[str, object] = {}
