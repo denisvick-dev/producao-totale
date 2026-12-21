@@ -4,9 +4,22 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import patch
 
-from utils._folgas import FOLGAS, buscar_registro_pessoal, parse_rows, proxima_folga
-from utils._folgas_dashboard import _conformidade, _resumo_diario
+from streamlit.testing.v1 import AppTest
+
+from utils._folgas import (
+    CODIGOS,
+    CODIGOS_AFASTAMENTO,
+    CODIGOS_TRABALHO,
+    FOLGAS,
+    buscar_registro_pessoal,
+    normalizar_codigo,
+    parse_rows,
+    proxima_folga,
+)
+from utils._folgas_dashboard import _conformidade, _distribuicao_folgas, _resumo_diario, _status_label
 
 
 class TestParserEscalaFolgas(unittest.TestCase):
@@ -112,6 +125,111 @@ class TestParserEscalaFolgas(unittest.TestCase):
         record = {"dias": {date(2026, 12, 15): "F", date(2026, 12, 16): "T"}}
         self.assertIsNone(proxima_folga(record, date(2026, 12, 16)))
 
+    def test_novos_codigos_sao_reconhecidos_e_normalizados(self) -> None:
+        rows = [
+            ["Escala 2026"],
+            ["RE", "LOGIN", "Colaborador", "Seg", "Ter", "Qua", "Qui", "Sex"],
+            ["", "", "", "14/12", "15/12", "16/12", "17/12", "18/12"],
+            ["1", "Z123456", "Pessoa de Teste", " ft ", "susp.", " lic   pat. ", "SUSP", "LIC. PAT"],
+        ]
+        dias = parse_rows(rows)["records"][0]["dias"]
+        self.assertEqual(list(dias.values()), ["FT", "SUSP.", "LIC PAT.", "SUSP.", "LIC PAT."])
+        self.assertEqual(CODIGOS["FT"], "Folga trabalhada")
+        self.assertEqual(CODIGOS["SUSP."], "Suspensão")
+        self.assertEqual(CODIGOS["LIC PAT."], "Licença paternidade")
+        self.assertEqual(normalizar_codigo("lic pat"), "LIC PAT.")
+        self.assertEqual(_status_label("lic. pat."), "Licença paternidade")
+        self.assertIn("FT", CODIGOS_TRABALHO)
+        self.assertNotIn("FT", FOLGAS)
+        self.assertTrue({"SUSP.", "LIC PAT."} <= CODIGOS_AFASTAMENTO)
+        self.assertTrue({"SUSP.", "LIC PAT."}.isdisjoint(FOLGAS))
+
+    def test_atestado_e_falta_sao_reconhecidos_na_planilha(self) -> None:
+        rows = [
+            ["Escala 2026"],
+            ["RE", "LOGIN", "Colaborador", "Seg", "Ter", "Qua", "Qui", "Sex"],
+            ["", "", "", "14/12", "15/12", "16/12", "17/12", "18/12"],
+            ["1", "Z123456", "Pessoa de Teste", "ATEST.", "FALTA", " atest ", "Falta.", "Atestado"],
+        ]
+        dias = parse_rows(rows)["records"][0]["dias"]
+        self.assertEqual(list(dias.values()), ["ATEST.", "FALTA", "ATEST.", "FALTA", "ATEST."])
+        self.assertEqual(CODIGOS["ATEST."], "Atestado")
+        self.assertEqual(CODIGOS["FALTA"], "Falta")
+        self.assertEqual(_status_label("atest"), "Atestado")
+        self.assertEqual(_status_label("falta."), "Falta")
+        self.assertTrue({"ATEST.", "FALTA"} <= CODIGOS_AFASTAMENTO)
+        self.assertTrue({"ATEST.", "FALTA"}.isdisjoint(FOLGAS | CODIGOS_TRABALHO))
+
+    def test_proxima_folga_ignora_folga_trabalhada_e_afastamentos(self) -> None:
+        inicio = date(2026, 12, 14)
+        record = {"dias": {
+            inicio: "FT",
+            inicio + timedelta(days=1): "SUSP.",
+            inicio + timedelta(days=2): "LIC PAT.",
+            inicio + timedelta(days=3): "ATEST.",
+            inicio + timedelta(days=4): "FALTA",
+            inicio + timedelta(days=5): "F",
+        }}
+        self.assertEqual(proxima_folga(record, inicio), (inicio + timedelta(days=5), "F"))
+        self.assertIsNone(proxima_folga(record, inicio + timedelta(days=6)))
+
+    def test_cobertura_conta_ft_como_trabalho_e_novos_afastamentos_fora(self) -> None:
+        dia = date(2026, 12, 16)
+        records = [
+            {"nome": "Trabalho", "dias": {dia: "T"}, "resumo": {}},
+            {"nome": "Folga trabalhada", "dias": {dia: "FT"}, "resumo": {}},
+            {"nome": "Folga", "dias": {dia: "F"}, "resumo": {}},
+            {"nome": "Suspensão", "dias": {dia: "SUSP."}, "resumo": {}},
+            {"nome": "Licença", "dias": {dia: "LIC PAT."}, "resumo": {}},
+            {"nome": "Atestado", "dias": {dia: "ATEST."}, "resumo": {}},
+            {"nome": "Falta", "dias": {dia: "FALTA"}, "resumo": {}},
+            {"nome": "Sem código", "dias": {}, "resumo": {}},
+        ]
+        daily = _resumo_diario(records, [dia]).iloc[0]
+        self.assertEqual(daily["Trabalho"], 2)
+        self.assertEqual(daily["Folga"], 1)
+        self.assertEqual(daily["Folgas"], 1)
+        self.assertEqual(daily["Afastamento"], 4)
+        self.assertEqual(daily["Sem informação"], 1)
+        self.assertEqual(daily["Elegíveis"], 3)
+        self.assertEqual(daily["Presentes"], 2)
+        self.assertEqual(daily["Cobertura (%)"], 66.7)
+
+    def test_status_de_suspensao_licenca_atestado_e_falta_indica_afastamento(self) -> None:
+        dia = date(2026, 12, 16)
+        records = [
+            {"nome": "Suspensão", "dias": {dia: "T"}, "resumo": {"Status": "Suspensão"}},
+            {"nome": "Licença", "dias": {dia: "T"}, "resumo": {"Status": "Licença paternidade"}},
+            {"nome": "Licença abreviada", "dias": {dia: "T"}, "resumo": {"Status": "LIC. PAT."}},
+            {"nome": "Atestado", "dias": {dia: "T"}, "resumo": {"Status": "ATEST."}},
+            {"nome": "Falta", "dias": {dia: "T"}, "resumo": {"Status": "FALTA"}},
+            {"nome": "Falta justificada", "dias": {dia: "T"}, "resumo": {"Status": "Falta justificada"}},
+            {"nome": "Sem falta", "dias": {dia: "T"}, "resumo": {"Status": "Sem falta"}},
+        ]
+        daily = _resumo_diario(records, [dia]).iloc[0]
+        self.assertEqual(daily["Afastamento"], 6)
+        self.assertEqual(daily["Elegíveis"], 1)
+        self.assertEqual(daily["Presentes"], 1)
+
+    def test_ft_conta_como_trabalho_na_conformidade_e_novos_afastados_sao_excluidos(self) -> None:
+        datas = [date(2026, 12, 14) + timedelta(days=i) for i in range(7)]
+        records = [
+            {"nome": "Ativo", "login": "A", "resumo": {}, "dias": dict(zip(datas, ["T", "T", "FT", "T", "T", "F", "F"]))},
+            {"nome": "Suspensão", "login": "B", "resumo": {}, "dias": dict.fromkeys(datas, "SUSP.")},
+            {"nome": "Licença", "login": "C", "resumo": {}, "dias": dict.fromkeys(datas, "LIC PAT.")},
+            {"nome": "Atestado", "login": "D", "resumo": {}, "dias": dict.fromkeys(datas, "ATEST.")},
+            {"nome": "Falta", "login": "E", "resumo": {}, "dias": dict.fromkeys(datas, "FALTA")},
+        ]
+        resultado = _conformidade(records, datas).set_index("Login")
+        self.assertEqual(list(resultado.index), ["A"])
+        self.assertTrue(resultado.loc["A", "Blocos conformes"])
+        self.assertEqual(resultado.loc["A", "Máx. dias seguidos"], 5)
+        self.assertEqual(resultado.loc["A", "Horas previstas"], 42.0)
+        self.assertEqual(resultado.loc["A", "Domingos de folga"], 1)
+        distribuicao = _distribuicao_folgas(records, datas).set_index("Login")
+        self.assertEqual(list(distribuicao.index), ["A"])
+        self.assertEqual(distribuicao.loc["A", "Descansos"], 2)
+
     def test_cobertura_exclui_afastamentos_e_exibe_sem_informacao(self) -> None:
         dia = date(2026, 12, 16)
         records = [
@@ -140,6 +258,63 @@ class TestParserEscalaFolgas(unittest.TestCase):
     def test_falha_com_mensagem_clara_sem_cabecalho(self) -> None:
         with self.assertRaisesRegex(ValueError, "cabeçalho"):
             parse_rows([["planilha sem cabeçalho"]])
+
+
+class TestLegendaEscalaFolgas(unittest.TestCase):
+    def executar(self, admin: bool = False) -> AppTest:
+        datas = [date(2026, 12, 14) + timedelta(days=i) for i in range(6)]
+        records = [{
+            "nome": "PESSOA UM", "login": "Z1", "resumo": {},
+            "dias": dict(zip(datas, ["FT", "SUSP.", "LIC PAT.", "F", "ATEST.", "FALTA"])),
+        }]
+        records.extend({
+            "nome": f"Pessoa {i}", "login": f"Z{i}", "resumo": {},
+            "dias": dict.fromkeys(datas, "T"),
+        } for i in range(2, 7))
+        path = Path(__file__).resolve().parents[1] / "pages" / "folgas.py"
+        at = AppTest.from_file(str(path))
+        at.session_state["authenticated"] = True
+        at.session_state["is_admin"] = admin
+        at.session_state["user_info"] = {
+            "tecnico": "PESSOA UM", "login": "Z1", "user": "PESSOA.UM",
+            "perfil": "ADMIN" if admin else "TÉCNICO",
+        }
+        with patch("utils._folgas.carregar_escala", return_value={"records": records, "dates": datas}):
+            at.run(timeout=30)
+            if admin:
+                at.radio[0].set_value("Equipe inteira")
+                at.run(timeout=30)
+        self.assertEqual([item.value for item in at.exception], [])
+        self.assertEqual([item.value for item in at.error], [])
+        return at
+
+    def assert_legendas(self, texto: str) -> None:
+        self.assertIn("<b>FT</b> Folga trabalhada", texto)
+        self.assertIn("<b>SUSP.</b> Suspensão", texto)
+        self.assertIn("<b>LIC PAT.</b> Licença paternidade", texto)
+        self.assertIn("<b>ATEST.</b> Atestado", texto)
+        self.assertIn("<b>FALTA</b> Falta", texto)
+        self.assertIn("<b>Outros</b> Férias ou afastamento", texto)
+
+    def test_legenda_e_calendario_pessoal_exibem_novos_codigos(self) -> None:
+        at = self.executar()
+        texto = "\n".join(item.value for item in at.markdown)
+        self.assert_legendas(texto)
+        self.assertIn("folgas-day work", texto)
+        self.assertIn("<span class='folgas-day-code'>FT</span>", texto)
+        self.assertIn("<span class='folgas-day-code'>SUSP.</span>", texto)
+        self.assertIn("<span class='folgas-day-code'>LIC PAT.</span>", texto)
+        self.assertIn("<span class='folgas-day-code'>ATEST.</span>", texto)
+        self.assertIn("<span class='folgas-day-code'>FALTA</span>", texto)
+        for descricao in ("Folga trabalhada", "Suspensão", "Licença paternidade", "Atestado", "Falta"):
+            self.assertIn(f"<div class='folgas-day-label'>{descricao}</div>", texto)
+
+    def test_legenda_tambem_aparece_na_visao_da_equipe(self) -> None:
+        at = self.executar(admin=True)
+        texto = "\n".join(item.value for item in at.markdown)
+        self.assert_legendas(texto)
+        self.assertIn("T/FT 6", texto)
+        self.assertTrue(any("T/FT/PD/PF" in item.value for item in at.caption))
 
 
 if __name__ == "__main__":

@@ -12,10 +12,13 @@ import streamlit as st
 
 from utils._folgas import (
     CODIGOS,
+    CODIGOS_AFASTAMENTO,
+    CODIGOS_TRABALHO,
     FOLGAS,
     buscar_registro_pessoal,
     carregar_escala,
     normalizar,
+    normalizar_codigo,
 )
 
 st.set_page_config(
@@ -120,6 +123,8 @@ st.markdown(
       .folgas-legend .legend-ff b { color:#14532D; }
       .folgas-legend .legend-plantao { background:#FEF3C7; border-color:#FBBF24; color:#78350F; }
       .folgas-legend .legend-plantao b { color:#78350F; }
+      .folgas-legend .legend-other { background:#EDE9FE; border-color:#C4B5FD; color:#5B21B6; }
+      .folgas-legend .legend-other b { color:#5B21B6; }
       @media(max-width:700px) {
         .folgas-period { padding:14px; }
         .folgas-period-date { font-size:17px; }
@@ -174,7 +179,7 @@ hoje = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 
 
 def status_label(code: str) -> str:
-    return CODIGOS.get(code.upper(), code or "Sem informação")
+    return CODIGOS.get(normalizar_codigo(code), code or "Sem informação")
 
 
 def fmt_date(value: date) -> str:
@@ -186,13 +191,21 @@ def fmt_date(value: date) -> str:
 def schedule_frame(record: dict) -> pd.DataFrame:
     linhas = []
     for work_date in sorted(record["dias"]):
-        code = record["dias"][work_date]
+        code = normalizar_codigo(record["dias"][work_date])
+        if code in FOLGAS:
+            situacao = "Folga"
+        elif code in CODIGOS_TRABALHO:
+            situacao = "Trabalho"
+        elif code in CODIGOS_AFASTAMENTO:
+            situacao = "Afastamento"
+        else:
+            situacao = "Outro"
         linhas.append({
             "Data": work_date,
             "Dia": fmt_date(work_date).title(),
             "Escala": code,
             "Descrição": status_label(code),
-            "Situação": "Folga" if code in FOLGAS else ("Trabalho" if code == "T" else "Outro"),
+            "Situação": situacao,
         })
     return pd.DataFrame(linhas)
 
@@ -208,10 +221,9 @@ def render_calendar(record: dict, display_dates: list[date]) -> None:
         html_parts.extend("<div class='folgas-day blank'></div>" for _ in range(display_dates[0].weekday()))
     mes_anterior = None
     for work_date in display_dates:
-        code_value = record["dias"].get(work_date)
-        code = str(code_value or "").upper()
+        code = normalizar_codigo(record["dias"].get(work_date))
         css_class = {
-            "T": "work", "F": "off", "FC": "comp", "FF": "holiday",
+            "T": "work", "FT": "work", "F": "off", "FC": "comp", "FF": "holiday",
             "PD": "plantao", "PF": "plantao",
         }.get(code, "muted" if not code else "other")
         if work_date == hoje:
@@ -233,6 +245,23 @@ def render_calendar(record: dict, display_dates: list[date]) -> None:
     st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 
+def render_legenda() -> None:
+    st.markdown(
+        "<div class='folgas-legend'><span class='legend-t'><b>T</b> Trabalho</span>"
+        "<span class='legend-f'><b>F</b> Folga</span>"
+        "<span><b>FC</b> Folga compensatória</span>"
+        "<span class='legend-ff'><b>FF</b> Feriado/descanso</span>"
+        f"<span class='legend-t'><b>FT</b> {CODIGOS['FT']}</span>"
+        "<span class='legend-plantao'><b>PD/PF</b> Plantão</span>"
+        f"<span class='legend-other'><b>SUSP.</b> {CODIGOS['SUSP.']}</span>"
+        f"<span class='legend-other'><b>LIC PAT.</b> {CODIGOS['LIC PAT.']}</span>"
+        f"<span class='legend-other'><b>ATEST.</b> {CODIGOS['ATEST.']}</span>"
+        f"<span class='legend-other'><b>FALTA</b> {CODIGOS['FALTA']}</span>"
+        "<span><b>Outros</b> Férias ou afastamento</span></div>",
+        unsafe_allow_html=True,
+    )
+
+
 if is_admin:
     modo = st.radio(
         "Visualização",
@@ -246,6 +275,7 @@ else:
 if modo == "Equipe inteira":
     from utils._folgas_dashboard import render_admin_dashboard
 
+    render_legenda()
     render_admin_dashboard(records, datas)
     st.stop()
 
@@ -295,14 +325,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 render_calendar(registro_pessoal, datas_calendario)
-st.markdown(
-    "<div class='folgas-legend'><span class='legend-t'><b>T</b> Trabalho</span>"
-    "<span class='legend-f'><b>F</b> Folga</span>"
-    "<span><b>FC</b> Folga compensatória</span>"
-    "<span class='legend-ff'><b>FF</b> Feriado/descanso</span>"
-    "<span class='legend-plantao'><b>PD/PF</b> Plantão</span>"
-    "<span><b>Outros</b> Atestado, férias ou afastamento</span></div>",
-    unsafe_allow_html=True,
-)
+render_legenda()
 
 st.caption("Fonte: escala compartilhada no Google Drive. Em caso de divergência, confirme com a liderança.")
