@@ -19,17 +19,37 @@ logger = logging.getLogger(__name__)
 
 
 FOLGAS = {"F", "FC", "FF"}
+CODIGOS_TRABALHO = {"T", "FT", "PD", "PF"}
+CODIGOS_AFASTAMENTO = {"ATEST.", "FALTA", "INOP.", "FÉRIAS", "SUSP.", "LIC PAT."}
 CODIGOS = {
     "T": "Trabalho",
     "F": "Folga",
     "FC": "Folga compensatória",
     "FF": "Feriado / descanso",
+    "FT": "Folga trabalhada",
     "PD": "Plantão de domingo",
     "PF": "Plantão de feriado",
     "ATEST.": "Atestado",
+    "FALTA": "Falta",
     "INOP.": "Inoperante / afastamento",
     "FÉRIAS": "Férias",
+    "SUSP.": "Suspensão",
+    "LIC PAT.": "Licença paternidade",
 }
+
+
+def normalizar_codigo(codigo: Any) -> str:
+    """Uniformiza abreviações sem perder a grafia exibida na escala."""
+    valor = " ".join(str(codigo if codigo is not None else "").upper().split())
+    return {
+        "ATEST": "ATEST.",
+        "ATESTADO": "ATEST.",
+        "FALTA.": "FALTA",
+        "SUSP": "SUSP.",
+        "LIC PAT": "LIC PAT.",
+        "LIC. PAT": "LIC PAT.",
+        "LIC. PAT.": "LIC PAT.",
+    }.get(valor, valor)
 
 
 def normalizar(texto: Any) -> str:
@@ -100,9 +120,9 @@ def proxima_folga(record: dict[str, Any], a_partir_de: date) -> tuple[date, str]
     """Devolve a próxima data de descanso (F, FC ou FF), incluindo hoje."""
     dias = record.get("dias", {})
     candidatos = sorted(
-        (dia, str(codigo).strip().upper())
+        (dia, normalizar_codigo(codigo))
         for dia, codigo in dias.items()
-        if dia >= a_partir_de and str(codigo).strip().upper() in FOLGAS
+        if dia >= a_partir_de and normalizar_codigo(codigo) in FOLGAS
     )
     return candidatos[0] if candidatos else None
 
@@ -205,7 +225,7 @@ def parse_rows(rows: list[list[Any]]) -> dict[str, Any]:
 
         days = {}
         for column, work_date in dates.items():
-            code = cell(column).upper()
+            code = normalizar_codigo(cell(column))
             if code:
                 days[work_date] = code
         if not days:

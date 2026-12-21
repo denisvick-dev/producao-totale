@@ -14,10 +14,15 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from components.componentes import render_kpi, render_section_header
-from utils._folgas import CODIGOS, FOLGAS, normalizar
+from utils._folgas import (
+    CODIGOS,
+    CODIGOS_AFASTAMENTO,
+    CODIGOS_TRABALHO,
+    FOLGAS,
+    normalizar,
+    normalizar_codigo,
+)
 
-CODIGOS_TRABALHO = {"T", "PD", "PF"}
-CODIGOS_AFASTAMENTO = {"ATEST.", "INOP.", "FÉRIAS"}
 CODIGOS_VALIDOS = CODIGOS_TRABALHO | FOLGAS | CODIGOS_AFASTAMENTO
 CORES_SITUACAO = {
     "Trabalho": "#94A3B8",
@@ -33,11 +38,11 @@ MESES_CURTOS = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "
 
 
 def _codigo(record: dict[str, Any], data: date) -> str:
-    return str(record.get("dias", {}).get(data, "")).strip().upper()
+    return normalizar_codigo(record.get("dias", {}).get(data, ""))
 
 
 def _status_label(code: str) -> str:
-    return CODIGOS.get(code, "Sem informação")
+    return CODIGOS.get(normalizar_codigo(code), "Sem informação")
 
 
 def _status_fonte(record: dict[str, Any]) -> str:
@@ -49,8 +54,11 @@ def _status_fonte(record: dict[str, Any]) -> str:
 
 
 def _status_indica_afastamento(record: dict[str, Any]) -> bool:
-    status = normalizar(_status_fonte(record))
-    return any(termo in status for termo in ("AFASTADO", "FERIAS", "INOPERANTE"))
+    status = " ".join(normalizar(_status_fonte(record)).split()).replace(".", "")
+    return any(
+        termo in status
+        for termo in ("AFASTADO", "ATEST", "FERIAS", "INOPERANTE", "SUSP", "PATERNIDADE", "LIC PAT")
+    ) or status == "FALTA" or status.startswith("FALTA ")
 
 
 def _afastado(record: dict[str, Any], dates: list[date]) -> bool:
@@ -73,7 +81,7 @@ def _resumo_diario(records: list[dict[str, Any]], dates: list[date]) -> pd.DataF
             else:
                 codes.append(code)
         contagem = {code: codes.count(code) for code in set(codes)}
-        trabalho = contagem.get("T", 0)
+        trabalho = contagem.get("T", 0) + contagem.get("FT", 0)
         folga = contagem.get("F", 0)
         compensatoria = contagem.get("FC", 0)
         feriado = contagem.get("FF", 0)
@@ -113,7 +121,7 @@ def _render_cobertura(daily: pd.DataFrame) -> None:
     media = float(daily["Cobertura (%)"].mean()) if not daily.empty else 0.0
     pior = float(daily["Cobertura (%)"].min()) if not daily.empty else 0.0
     a, b, c = st.columns(3)
-    render_kpi(a, "Média de cobertura", f"{media:.1f}%", "T + PD/PF ÷ escala válida", tema="azul", colorida=True)
+    render_kpi(a, "Média de cobertura", f"{media:.1f}%", "T + FT + PD/PF ÷ escala válida", tema="azul", colorida=True)
     render_kpi(b, "Dias abaixo do mínimo", str(len(abaixo)), f"Referência: {minimo}%", tema="vermelho" if len(abaixo) else "verde", colorida=True)
     render_kpi(c, "Menor cobertura", f"{pior:.1f}%", "No período exibido", tema="laranja", colorida=True)
 
@@ -179,7 +187,7 @@ def _render_cobertura(daily: pd.DataFrame) -> None:
         )
         excecoes["Data"] = excecoes["Data"].map(lambda value: value.strftime("%d/%m/%Y"))
         st.dataframe(excecoes, width="stretch", hide_index=True)
-    st.caption("Cobertura calculada como técnicos em T/PD/PF dividido pelos registros válidos em T/F/FC/FF/PD/PF; afastamentos ficam fora do denominador.")
+    st.caption("Cobertura calculada como técnicos em T/FT/PD/PF dividido pelos registros válidos em T/FT/F/FC/FF/PD/PF; afastamentos ficam fora do denominador.")
 
 
 def _render_calendario_operacional(records: list[dict[str, Any]], daily: pd.DataFrame, dates: list[date], minimo: int) -> None:
@@ -206,7 +214,7 @@ def _render_calendario_operacional(records: list[dict[str, Any]], daily: pd.Data
             f"border:1px solid {classe_borda};border-radius:11px;background:{classe_fundo};'>"
             f"{marcador_mes}<div style='font-size:23px;font-weight:900;color:#012869;line-height:1.1;'>{dia.day:02d}</div>"
             f"<div style='font-size:11px;font-weight:850;color:{'#B42318' if pct < minimo else '#126346'};margin-top:5px;'>Cob. {pct:.0f}%</div>"
-            f"<div style='font-size:10px;color:#475569;margin-top:4px;'>T {row['Trabalho']} · F {row['Folgas']}</div>"
+            f"<div style='font-size:10px;color:#475569;margin-top:4px;'>T/FT {row['Trabalho']} · F {row['Folgas']}</div>"
             f"<div style='font-size:10px;color:#475569;'>Plantão {row['Plantão']}</div></div>"
         )
         mes_anterior = dia.month
@@ -226,7 +234,7 @@ def _render_calendario_operacional(records: list[dict[str, Any]], daily: pd.Data
     )
     row = linhas[selected_date]
     k1, k2, k3, k4 = st.columns(4)
-    render_kpi(k1, "Trabalho", str(row["Trabalho"]), "Código T", tema="cinza", colorida=True)
+    render_kpi(k1, "Trabalho", str(row["Trabalho"]), "Códigos T + FT", tema="cinza", colorida=True)
     render_kpi(k2, "Descansos", str(row["Folgas"]), "F + FC + FF", tema="verde", colorida=True)
     render_kpi(k3, "Plantões", str(row["Plantão"]), "PD + PF", tema="laranja", colorida=True)
     render_kpi(k4, "Cobertura", f"{row['Cobertura (%)']:.1f}%", f"Mínimo {minimo}%", tema="verde" if row["Cobertura (%)"] >= minimo else "vermelho", colorida=True)
@@ -266,7 +274,7 @@ def _maximo_consecutivos(record: dict[str, Any], dates: list[date]) -> int:
 
 
 def _horas_previstas(record: dict[str, Any], dates: list[date]) -> float:
-    """Prevê horas a 8h24 por dia de trabalho/plantão (regra 5x2 da escala)."""
+    """Prevê horas a 8h24 por dia de trabalho, folga trabalhada ou plantão (regra 5x2)."""
     dias_trabalho = sum(_codigo(record, dia) in CODIGOS_TRABALHO for dia in dates)
     return dias_trabalho * 8.4
 
@@ -352,8 +360,8 @@ def _render_conformidade(records: list[dict[str, Any]], dates: list[date]) -> No
     render_kpi(a, "Analisados", str(len(df)), "Colaboradores ativos", tema="azul", colorida=True)
     render_kpi(b, "Blocos conformes", str(conformes), f"de {len(df)} técnicos", tema="verde", colorida=True)
     render_kpi(c, "Exceções", str(excecoes), "Revisão necessária", tema="vermelho" if excecoes else "verde", colorida=True)
-    render_kpi(d, "Horas previstas", f"{horas_total:,.0f} h".replace(",", "."), "8h24 por dia T/PD/PF", tema="laranja", colorida=True)
-    st.caption(f"Maior sequência consecutiva observada: {pico} dias. Cada bloco completo de 7 dias deve ter até 5 dias de trabalho, ao menos 2 descansos e os descansos em dias consecutivos; o bloco final parcial não entra nessa regra. Horas são estimadas a 8h24 por dia T/PD/PF.")
+    render_kpi(d, "Horas previstas", f"{horas_total:,.0f} h".replace(",", "."), "8h24 por dia T/FT/PD/PF", tema="laranja", colorida=True)
+    st.caption(f"Maior sequência consecutiva observada: {pico} dias. Cada bloco completo de 7 dias deve ter até 5 dias de trabalho, ao menos 2 descansos e os descansos em dias consecutivos; o bloco final parcial não entra nessa regra. Horas são estimadas a 8h24 por dia T/FT/PD/PF.")
     somente_excecoes = st.checkbox("Mostrar somente colaboradores com exceção", value=excecoes > 0, key="folgas_so_excecoes")
     exibicao = df[df["Exceção"].ne("—")] if somente_excecoes else df
     st.dataframe(

@@ -74,9 +74,9 @@ primeira aba da planilha **Escala ABCDM** (`FOLGAS_SPREADSHEET_ID` em
 técnico autenticado consulta somente sua escala, localizada pelo login; perfis
 administrativos têm quatro painéis: cobertura diária com limite ajustável,
 calendário operacional com detalhes por dia, conformidade 5x2 e distribuição
-individual de folgas. A cobertura considera `T + PD + PF` sobre os códigos
-válidos `T/F/FC/FF/PD/PF`; afastamentos e registros sem código ficam fora do
-denominador. As horas previstas são uma estimativa de 8h24 por dia `T/PD/PF`.
+individual de folgas. A cobertura considera `T + FT + PD + PF` sobre os códigos
+válidos `T/FT/F/FC/FF/PD/PF`; afastamentos e registros sem código ficam fora do
+denominador. As horas previstas são uma estimativa de 8h24 por dia `T/FT/PD/PF`.
 A fonte é atualizada em cache a cada 10 minutos e pode ser exportada
 publicamente ou compartilhada com a service account `gcp_service_account`.
 
@@ -86,8 +86,11 @@ autenticado. **Nova Escala 5x2** também está entre os atalhos disponíveis e �
 selecionado por padrão para novas sessões.
 
 A legenda exibida é a da planilha: `T` trabalho, `F` folga, `FC` folga
-compensatória, `FF` feriado/descanso, `PD` plantão de domingo e `PF` plantão de
-feriado. Em caso de falha de acesso, confira a permissão de leitura da planilha.
+compensatória, `FF` feriado/descanso, `FT` folga trabalhada, `PD` plantão de
+domingo e `PF` plantão de feriado. `SUSP.` indica suspensão, `LIC PAT.` indica
+licença paternidade, `ATEST.` indica atestado e `FALTA` indica falta; todos são
+tratados como afastamentos. `FT` conta como trabalho, não como folga. Em caso de
+falha de acesso, confira a permissão de leitura da planilha.
 
 ## Blocos HTML
 
