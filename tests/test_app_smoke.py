@@ -89,6 +89,9 @@ class DBFake:
             columns=["Técnico", "Login TOA", "Login RE", "User", "Pass", "Perfil"]
         )
 
+    def get_access_log_dataframe(self) -> pd.DataFrame:
+        return pd.DataFrame()
+
 
 def historico_fake(file_id: str, parcial: bool = False) -> pd.DataFrame:
     dados = PRODUCAO.copy()
@@ -208,6 +211,8 @@ class TestAdminAppSmoke(unittest.TestCase):
 
         self.assertIn("Vendas Consultivas & Produtos", texto)
         self.assertIn("Gerenciamento de Logins", texto)
+        self.assertIn("Sidebar administrativo compartilhado", texto)
+        self.assertTrue(any('data-tema="escuro"' in item.value for item in at.get("html")))
         self.assertEqual(len(at.tabs), 10)
         self.assertTrue(
             any(
@@ -248,6 +253,14 @@ class TestAdminAppSmoke(unittest.TestCase):
                 for metric in at.metric
             )
         )
+
+    def test_acessos_admin_uses_dark_sidebar(self) -> None:
+        with patch("utils._database.get_db", return_value=DBFake()):
+            at = AppTest.from_string(wrapper_pagina("acessos", "ADMIN", "acessos")).run(timeout=30)
+        self.assertEqual([item.value for item in at.exception], [])
+        self.assertEqual([item.value for item in at.error], [])
+        self.assertIn("Sidebar administrativo compartilhado", textos(at))
+        self.assertTrue(any('data-tema="escuro"' in item.value for item in at.get("html")))
 
 
 class TestProducaoAppSmoke(unittest.TestCase):
