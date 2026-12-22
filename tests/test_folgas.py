@@ -300,6 +300,8 @@ class TestLegendaEscalaFolgas(unittest.TestCase):
         at = self.executar()
         texto = "\n".join(item.value for item in at.markdown)
         self.assert_legendas(texto)
+        self.assertNotIn("Sidebar administrativo compartilhado", texto)
+        self.assertTrue(any('data-tema="claro"' in item.value for item in at.get("html")))
         self.assertIn("folgas-day work", texto)
         self.assertIn("<span class='folgas-day-code'>FT</span>", texto)
         self.assertIn("<span class='folgas-day-code'>SUSP.</span>", texto)
@@ -313,6 +315,8 @@ class TestLegendaEscalaFolgas(unittest.TestCase):
         at = self.executar(admin=True)
         texto = "\n".join(item.value for item in at.markdown)
         self.assert_legendas(texto)
+        self.assertIn("Sidebar administrativo compartilhado", texto)
+        self.assertTrue(any('data-tema="escuro"' in item.value for item in at.get("html")))
         self.assertIn("T/FT 6", texto)
         self.assertTrue(any("T/FT/PD/PF" in item.value for item in at.caption))
 

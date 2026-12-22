@@ -1260,27 +1260,36 @@ def render_icon(
     )
     
 # ====================================================
-# TEMA CLARO FORÇADO (CORRIGE SIDEBAR ESCURO)
+# TEMA CLARO DO CONTEÚDO E SIDEBAR PADRÃO
 # ====================================================
+_PERFIS_ADMIN = {
+    "ADMIN",
+    "ADM",
+    "ADMINISTRADOR",
+    "GESTOR",
+    "MANAGER",
+    "SUPERVISOR",
+    "COORDENADOR",
+}
+
+
+def _sessao_e_admin(perfil: str = "", login: str = "") -> bool:
+    if st.session_state.get("is_admin"):
+        return True
+    info = st.session_state.get("user_info", {}) or {}
+    perfis = (str(info.get("perfil", "")).strip().upper(), str(perfil or "").strip().upper())
+    logins = (str(info.get("login", "")).strip().upper(), str(login or "").strip().upper())
+    return any(valor in _PERFIS_ADMIN for valor in perfis) or any(valor.startswith("ADM") for valor in logins)
+
+
 def aplicar_tema_claro() -> None:
     """
-    Força Light Mode global no app inteiro.
-    Corrige o bug do sidebar escuro quando o tema nativo é dark.
+    Força Light Mode no conteúdo e no sidebar padrão, mesmo com o tema nativo dark.
+    O sidebar administrativo recebe seu tema escuro em render_sidebar_portal().
     Chamar SEMPRE logo após aplicar_estilo().
     """
-    st.markdown(
-        textwrap.dedent(
-            """
-        <style>
-        /* ── FORÇA LIGHT MODE NO APP INTEIRO ── */
-        html, body, .stApp,
-        [data-testid="stAppViewContainer"],
-        [data-testid="stMain"],
-        [data-testid="stAppViewBlockContainer"] {
-            background: #F4F7F9 !important;
-            color: #172B3A !important;
-        }
-
+    sidebar_claro = not _sessao_e_admin()
+    css_sidebar = """
         /* ── SIDEBAR CLARO ── */
         section[data-testid="stSidebar"] {
             background: linear-gradient(180deg, #FFFFFF 0%, #E8EEF2 100%) !important;
@@ -1325,20 +1334,8 @@ def aplicar_tema_claro() -> None:
         section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a[aria-selected="true"] span {
             color: #012869 !important;
         }
-
-        /* ── WIDGETS DO MAIN EM MODO CLARO ── */
-        [data-baseweb="select"] > div,
-        [data-baseweb="input"],
-        [data-baseweb="textarea"] {
-            background-color: #FFFFFF !important;
-            color: #1F2937 !important;
-            border-color: #CBD5E1 !important;
-        }
-        [data-baseweb="popover"] * {
-            color: #1F2937 !important;
-            background-color: #FFFFFF !important;
-        }
-
+    """ if sidebar_claro else ""
+    css_logout = """
         /* ── BOTÃO LOGOUT (Estilo Prata) ── */
         .btn-logout-portal button,
         .st-key-btn_logout_portal button {
@@ -1355,6 +1352,33 @@ def aplicar_tema_claro() -> None:
             border-color: #64748B !important;
             color: #0F172A !important;
         }
+    """ if sidebar_claro else ""
+    st.markdown(
+        textwrap.dedent(
+            """
+        <style>
+        /* ── FORÇA LIGHT MODE NO CONTEÚDO ── */
+        html, body, .stApp,
+        [data-testid="stAppViewContainer"],
+        [data-testid="stMain"],
+        [data-testid="stAppViewBlockContainer"] {
+            background: #F4F7F9 !important;
+            color: #172B3A !important;
+        }
+        """ + css_sidebar + """
+        /* ── WIDGETS DO MAIN EM MODO CLARO ── */
+        [data-baseweb="select"] > div,
+        [data-baseweb="input"],
+        [data-baseweb="textarea"] {
+            background-color: #FFFFFF !important;
+            color: #1F2937 !important;
+            border-color: #CBD5E1 !important;
+        }
+        [data-baseweb="popover"] * {
+            color: #1F2937 !important;
+            background-color: #FFFFFF !important;
+        }
+        """ + css_logout + """
         </style>
         """
         ).strip(),
@@ -1365,6 +1389,95 @@ def aplicar_tema_claro() -> None:
 # ====================================================
 # SIDEBAR DO PORTAL (CARD DE PERFIL)
 # ====================================================
+def _injetar_css_sidebar_admin() -> None:
+    """Aplica o tema escuro do painel em qualquer página da sessão administrativa."""
+    st.markdown(
+        textwrap.dedent(
+            """
+        <style>
+        /* Sidebar administrativo compartilhado */
+        section[data-testid="stSidebar"] {
+            background: linear-gradient(180deg, #0F172A 0%, #1E293B 100%) !important;
+            border-right: 1px solid #334155 !important;
+            color: #F8FAFC !important;
+        }
+        section[data-testid="stSidebar"] :is(h1, h2, h3, h4, h5, h6, p, label, li),
+        section[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] {
+            color: #F8FAFC !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a {
+            background: rgba(255,255,255,0.05) !important;
+            border: 1px solid #334155 !important;
+            border-radius: 8px !important;
+            margin: 4px 16px !important;
+            padding: 10px 14px !important;
+            transition: all 0.2s ease;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a:hover {
+            background: #334155 !important;
+            border-color: #F97316 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a[aria-current="page"],
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a[aria-selected="true"] {
+            background: linear-gradient(90deg, rgba(249,115,22,0.15) 0%, rgba(249,115,22,0.05) 100%) !important;
+            border: 1px solid #F97316 !important;
+            border-left: 4px solid #F97316 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a,
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a span,
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a > span:last-child::before,
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a[aria-current="page"] span,
+        section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a[aria-selected="true"] span {
+            color: #F8FAFC !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] button,
+        section[data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] span {
+            color: #CBD5E1 !important;
+        }
+        section[data-testid="stSidebar"] hr { border-color: #334155 !important; }
+        section[data-testid="stSidebar"] code {
+            background: #334155 !important;
+            color: #F8FAFC !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpander"] {
+            background: #1E293B !important;
+            border-color: #334155 !important;
+        }
+        section[data-testid="stSidebar"] [data-testid="stExpander"] summary,
+        section[data-testid="stSidebar"] [data-testid="stExpander"] summary * {
+            color: #F8FAFC !important;
+        }
+        section[data-testid="stSidebar"] [data-baseweb="input"],
+        section[data-testid="stSidebar"] [data-baseweb="select"] > div,
+        section[data-testid="stSidebar"] [data-baseweb="textarea"] {
+            background-color: #1E293B !important;
+            color: #F8FAFC !important;
+            border-color: #475569 !important;
+        }
+        section[data-testid="stSidebar"] input,
+        section[data-testid="stSidebar"] textarea { color: #F8FAFC !important; }
+        section[data-testid="stSidebar"] .stButton > button,
+        section[data-testid="stSidebar"] .btn-logout-portal button,
+        section[data-testid="stSidebar"] .st-key-btn_logout_portal button {
+            background: linear-gradient(180deg, #334155 0%, #1E293B 100%) !important;
+            border: 1px solid #475569 !important;
+            color: #F8FAFC !important;
+            box-shadow: none !important;
+        }
+        section[data-testid="stSidebar"] .stButton > button:hover,
+        section[data-testid="stSidebar"] .btn-logout-portal button:hover,
+        section[data-testid="stSidebar"] .st-key-btn_logout_portal button:hover {
+            background: #475569 !important;
+            border-color: #F97316 !important;
+            color: #FFFFFF !important;
+        }
+        </style>
+        """
+        ).strip(),
+        unsafe_allow_html=True,
+    )
+
+
 def render_sidebar_portal(
     nome: str = "",
     login: str = "",
@@ -1375,7 +1488,8 @@ def render_sidebar_portal(
 ) -> None:
     """Card de perfil, logout e rodapé padronizados para todas as páginas.
 
-    ``tema="escuro"`` preserva a identidade visual do painel administrativo.
+    Sessões administrativas usam o tema escuro em todas as páginas; ``tema="escuro"``
+    também permite aplicá-lo explicitamente.
     """
     partes = [p for p in (nome or "").split() if p]
     if len(partes) >= 2:
@@ -1385,7 +1499,9 @@ def render_sidebar_portal(
     else:
         iniciais = "US"
 
-    escuro = tema == "escuro"
+    escuro = tema == "escuro" or _sessao_e_admin(perfil, login)
+    if escuro:
+        _injetar_css_sidebar_admin()
     fundo = (
         "linear-gradient(145deg, #1E293B 0%, #0F172A 100%)"
         if escuro
@@ -1403,17 +1519,10 @@ def render_sidebar_portal(
     status_texto = "#FCA5A5" if escuro else "#065F46"
     status_dot = "#EF4444" if escuro else "#10B981"
     status_label = "Sessão Admin" if escuro else "Online"
+    cor_rodape = "#CBD5E1" if escuro else "#64748B"
 
     perfil_txt = (perfil or "").strip().upper()
-    mostrar_perfil = escuro or perfil_txt in {
-        "ADMIN",
-        "ADM",
-        "ADMINISTRADOR",
-        "GESTOR",
-        "MANAGER",
-        "SUPERVISOR",
-        "COORDENADOR",
-    }
+    mostrar_perfil = escuro or perfil_txt in _PERFIS_ADMIN
     perfil_html = (
         f'<div style="display:inline-block;background:{fundo_chip};border:1px solid {borda_chip};'
         f'color:{cor_chip};padding:3px 10px;border-radius:20px;font-size:10px;'
@@ -1427,7 +1536,7 @@ def render_sidebar_portal(
         st.html(
             textwrap.dedent(
                 f"""
-                <div style="background:{fundo};
+                <div class="portal-sidebar-profile" data-tema="{'escuro' if escuro else 'claro'}" style="background:{fundo};
                      border:1px solid {borda};border-left:4px solid #F97316;
                      border-radius:12px;padding:18px 16px;margin:14px 14px 8px 14px;
                      box-shadow:0 4px 14px rgba(0,0,0,0.06);color:{cor_nome};
@@ -1475,8 +1584,8 @@ def render_sidebar_portal(
             st.switch_page(pagina_logout)
         st.markdown(
             textwrap.dedent(
-                """
-                <div style="text-align:center;font-size:10px;color:#64748B;
+                f"""
+                <div class="portal-sidebar-footer" style="text-align:center;font-size:10px;color:{cor_rodape};
                      margin-top:18px;font-weight:600;letter-spacing:1px;">
                     POWERED BY <span style="color:#F97316;">TOTALE</span>
                 </div>
@@ -1498,26 +1607,6 @@ PAGINAS_MENU: dict[str, str] = {
     "admin": "🛡️ Admin",
     "acessos": "📋 Acessos",
 }
-
-_PERFIS_ADMIN = {
-    "ADMIN",
-    "ADM",
-    "ADMINISTRADOR",
-    "GESTOR",
-    "MANAGER",
-    "SUPERVISOR",
-    "COORDENADOR",
-}
-
-
-def _sessao_e_admin() -> bool:
-    if st.session_state.get("is_admin"):
-        return True
-    info = st.session_state.get("user_info", {}) or {}
-    perfil = str(info.get("perfil", "")).strip().upper()
-    login = str(info.get("login", "")).strip().upper()
-    return perfil in _PERFIS_ADMIN or login.startswith("ADM")
-
 
 def injetar_css_menu_nomes(
     nomes: dict[str, str] | None = None, *, is_admin: bool | None = None
@@ -1576,6 +1665,11 @@ def injetar_css_menu_nomes(
         section[data-testid="stSidebar"] [data-testid="stSidebarNav"] li:first-child {
             display: none !important;
         }
+        """
+    )
+    if not admin:
+        regras.append(
+            """
         section[data-testid="stSidebar"] [data-testid="stSidebarNav"] a {
             background: #F8FAFC !important;
             border: 1px solid #E2E8F0 !important;
@@ -1596,6 +1690,6 @@ def injetar_css_menu_nomes(
             box-shadow: 0 4px 10px rgba(198,106,22,0.10) !important;
         }
         """
-    )
+        )
 
     st.markdown(f"<style>{''.join(regras)}</style>", unsafe_allow_html=True)

@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from unittest.mock import Mock
 
+from streamlit.testing.v1 import AppTest
+
 from components.componentes import kpi_card_html, render_kpi, render_kpi_sm
 
 
@@ -65,6 +67,58 @@ class TestKpiComponent(unittest.TestCase):
         self.assertIn('role="group"', html)
         self.assertIn('tabindex="0"', html)
         self.assertIn("Ajuda", html)
+
+
+class TestSidebarTheme(unittest.TestCase):
+    def executar(self, perfil: str = "TÉCNICO", login: str = "Z1", flag: bool = False, tema: str = "claro") -> AppTest:
+        at = AppTest.from_string(f"""
+import streamlit as st
+from components.componentes import aplicar_tema_claro, injetar_css_menu_nomes, render_sidebar_portal
+st.session_state["is_admin"] = {flag!r}
+st.session_state["user_info"] = {{"perfil": {perfil!r}, "login": {login!r}}}
+aplicar_tema_claro()
+injetar_css_menu_nomes()
+render_sidebar_portal(nome="Pessoa", perfil={perfil!r}, login={login!r}, tema={tema!r})
+""").run(timeout=30)
+        self.assertEqual([item.value for item in at.exception], [])
+        return at
+
+    def test_todos_os_perfis_administrativos_recebem_sidebar_escuro(self) -> None:
+        for perfil in ("ADMIN", "ADM", "ADMINISTRADOR", "GESTOR", "MANAGER", "SUPERVISOR", "COORDENADOR"):
+            with self.subTest(perfil=perfil):
+                at = self.executar(perfil=perfil)
+                estilos = [item.value for item in at.markdown if "<style>" in item.value]
+                self.assertEqual(len(estilos), 3)
+                self.assertNotIn("linear-gradient(180deg, #FFFFFF 0%, #E8EEF2 100%)", estilos[0])
+                self.assertIn("Sidebar administrativo compartilhado", estilos[-1])
+                self.assertIn("#0F172A 0%, #1E293B 100%", estilos[-1])
+                self.assertIn("a:hover", estilos[-1])
+                self.assertIn("a[aria-current=\"page\"]", estilos[-1])
+                self.assertNotIn("background: #F8FAFC", estilos[1])
+                perfil_html = at.get("html")[0].value
+                self.assertIn('data-tema="escuro"', perfil_html)
+                self.assertIn("Sessão Admin", perfil_html)
+                self.assertIn("#CBD5E1", at.markdown[-1].value)
+
+    def test_flag_da_sessao_e_login_adm_tambem_ativam_tema_escuro(self) -> None:
+        for flag, login in ((True, "Z1"), (False, "adm123")):
+            with self.subTest(flag=flag, login=login):
+                at = self.executar(login=login, flag=flag)
+                self.assertIn('data-tema="escuro"', at.get("html")[0].value)
+                self.assertTrue(any("Sidebar administrativo compartilhado" in item.value for item in at.markdown))
+
+    def test_tecnico_mantem_sidebar_claro_e_tema_escuro_explicito_funciona(self) -> None:
+        at = self.executar()
+        self.assertIn('data-tema="claro"', at.get("html")[0].value)
+        self.assertIn("Online", at.get("html")[0].value)
+        self.assertFalse(any("Sidebar administrativo compartilhado" in item.value for item in at.markdown))
+        self.assertIn("linear-gradient(180deg, #FFFFFF 0%, #E8EEF2 100%)", at.markdown[0].value)
+        self.assertTrue(any("background: #F8FAFC" in item.value for item in at.markdown))
+        self.assertIn("#64748B", at.markdown[-1].value)
+
+        at = self.executar(tema="escuro")
+        self.assertIn('data-tema="escuro"', at.get("html")[0].value)
+        self.assertTrue(any("Sidebar administrativo compartilhado" in item.value for item in at.markdown))
 
 
 if __name__ == "__main__":

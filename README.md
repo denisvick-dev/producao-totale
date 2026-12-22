@@ -104,7 +104,8 @@ código-fonte é interpretada como bloco de código e a página mostra as tags
 Todas as páginas autenticadas usam o mesmo card de perfil/logout
 (`render_sidebar_portal`) e o mesmo menu lateral (`injetar_css_menu_nomes`),
 com os itens Início, Produtividade, Consultivo, Indicadores, Admin e Acessos.
-Os itens Admin e Acessos só aparecem para perfis administrativos.
+Os itens Admin e Acessos só aparecem para perfis administrativos; esses perfis
+mantêm o sidebar escuro em todas as páginas, enquanto os demais usam o tema claro.
 
 ## Visão Geral
 
