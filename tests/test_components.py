@@ -61,6 +61,22 @@ class TestKpiComponent(unittest.TestCase):
         self.assertNotIn("&lt;div class=", html)
         self.assertIn("Prod: 12 | Gpon: 4", html)
 
+    def test_subtitle_stays_in_the_same_html_block_without_delta(self) -> None:
+        html = kpi_card_html("Total de Pontos", "16.088,40", "Prod: 10 | Gpon: 6")
+
+        self.assertNotIn("\n\n", html)
+        self.assertNotIn("kpi-delta", html)
+        self.assertIn('<div class="kpi-sub">Prod: 10 | Gpon: 6</div>', html)
+        self.assertTrue(all(linha.strip() for linha in html.splitlines()))
+
+    def test_subtitle_stays_in_the_same_html_block_with_delta(self) -> None:
+        html = kpi_card_html("Pontos", "120", "No período", delta="10%", delta_tipo="up")
+
+        self.assertNotIn("\n\n", html)
+        self.assertIn("▲ 10%", html)
+        self.assertLess(html.index("kpi-delta"), html.index("kpi-sub"))
+        self.assertIn('<div class="kpi-sub">No período</div>', html)
+
     def test_legacy_themes_use_the_same_generator(self) -> None:
         escuro = kpi_card_html("Total", "10", tema="escuro", colorida=True)
         roxo = kpi_card_html("Total", "10", tema="roxo", colorida=True)
