@@ -640,6 +640,9 @@ def _injetar_css_global() -> None:
     .kpi-card-compact {{
         padding: 12px 14px; margin-bottom: 8px; border-left-width: 3px;
         border-radius: var(--radius-sm);
+        min-height: 150px;
+        display: flex;
+        flex-direction: column;
     }}
     .kpi-card-compact .kpi-label {{ font-size: 10px; letter-spacing: 0.05em; }}
     .kpi-card-compact .kpi-value {{ font-size: 20px; line-height: 1.2; margin-top: 4px; }}
@@ -869,6 +872,9 @@ def kpi_card_html(
     compacto: bool = False,
 ) -> str:
     """Gera o card único de KPI, com texto escapado e ajuda acessível."""
+    sub_limpo = html.unescape(str(sub))
+    sub_limpo = re.sub(r"<[^>]*>", " ", sub_limpo)
+    sub_limpo = re.sub(r"\s+", " ", sub_limpo).strip()
     cor = _resolver_cor_tema(tema)
     fundo = _FUNDO_KPI.get(tema, "#FFFFFF") if colorida else "#FFFFFF"
     cores_delta = {
@@ -900,7 +906,7 @@ def kpi_card_html(
             f'<span class="kpi-tooltip" role="tooltip">{texto_ajuda}</span>'
         )
     aria_label = html.escape(
-        " — ".join(str(parte) for parte in (label, valor, sub) if str(parte).strip()),
+        " — ".join(str(parte) for parte in (label, valor, sub_limpo) if str(parte).strip()),
         quote=True,
     )
     classes = "kpi-card kpi-card-compact" if compacto else "kpi-card"
@@ -915,7 +921,7 @@ def kpi_card_html(
     if delta_html:
         linhas.append(f"    {delta_html}")
     linhas.extend([
-        f'    <div class="kpi-sub">{html.escape(str(sub))}</div>',
+        f'    <div class="kpi-sub">{html.escape(sub_limpo)}</div>',
         "</div>",
     ])
     return "\n".join(linhas)

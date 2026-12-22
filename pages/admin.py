@@ -671,6 +671,7 @@ def _card(
         colorida=True,
         icone=icone,
         tooltip=tooltip,
+        compacto=True,
     )
 
 

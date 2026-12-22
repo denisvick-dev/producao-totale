@@ -38,7 +38,28 @@ class TestKpiComponent(unittest.TestCase):
         self.assertNotIn("<script>", html)
         self.assertNotIn('<img src=x onerror="algo">', html)
         self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
-        self.assertIn("&lt;b&gt;não é HTML&lt;/b&gt;", html)
+        self.assertIn("não é HTML", html)
+
+    def test_compact_card_keeps_subtitle_in_one_card(self) -> None:
+        html = kpi_card_html(
+            "Total",
+            "10",
+            "No período",
+            compacto=True,
+        )
+
+        self.assertIn('class="kpi-card kpi-card-compact"', html)
+        self.assertIn('<div class="kpi-sub">No período</div>', html)
+
+    def test_card_removes_residual_kpi_sub_html(self) -> None:
+        html = kpi_card_html(
+            "Total",
+            "10",
+            '<div class="kpi-sub">Prod: 12 | Gpon: 4</div>',
+        )
+
+        self.assertNotIn("&lt;div class=", html)
+        self.assertIn("Prod: 12 | Gpon: 4", html)
 
     def test_subtitle_stays_in_the_same_html_block_without_delta(self) -> None:
         html = kpi_card_html("Total de Pontos", "16.088,40", "Prod: 10 | Gpon: 6")
