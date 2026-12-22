@@ -221,6 +221,16 @@ class TestAdminAppSmoke(unittest.TestCase):
             )
         )
 
+    def test_admin_kpi_subtitles_stay_inside_the_html_block(self) -> None:
+        at = self.executar()
+        cards = [item.value for item in at.markdown if 'class="kpi-card' in item.value]
+
+        self.assertGreaterEqual(len(cards), 10)
+        self.assertTrue(all("\n\n" not in card for card in cards))
+        self.assertTrue(any('<div class="kpi-sub">Apenas atendimentos de Produção</div>' in card for card in cards))
+        self.assertTrue(any('<div class="kpi-sub">Total de linhas na base</div>' in card for card in cards))
+        self.assertTrue(any('<div class="kpi-sub">Serviços (TV + NET) contratados</div>' in card for card in cards))
+
     def test_project_all_survives_rerun_and_is_present_in_shared_url(self) -> None:
         def selecionar_todos(at: AppTest) -> None:
             projeto = next(

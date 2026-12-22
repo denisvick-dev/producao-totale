@@ -904,17 +904,21 @@ def kpi_card_html(
         quote=True,
     )
     classes = "kpi-card kpi-card-compact" if compacto else "kpi-card"
-    return textwrap.dedent(
-        f"""
-        <div class="{classes}" style="border-left-color:{cor};background:{fundo};"
-             role="group" aria-label="{aria_label}">
-            <div class="kpi-label">{icone_html}<span>{html.escape(str(label))}</span>{ajuda_html}</div>
-            <div class="kpi-value" style="color:{cor};">{html.escape(str(valor))}</div>
-            {delta_html}
-            <div class="kpi-sub">{html.escape(str(sub))}</div>
-        </div>
-        """
-    ).strip()
+    # Uma linha vazia encerra o bloco HTML do Markdown e faz o subtítulo ser
+    # exibido como código quando não há delta. Mantemos o card em um único bloco.
+    linhas = [
+        f'<div class="{classes}" style="border-left-color:{cor};background:{fundo};"',
+        f'     role="group" aria-label="{aria_label}">',
+        f'    <div class="kpi-label">{icone_html}<span>{html.escape(str(label))}</span>{ajuda_html}</div>',
+        f'    <div class="kpi-value" style="color:{cor};">{html.escape(str(valor))}</div>',
+    ]
+    if delta_html:
+        linhas.append(f"    {delta_html}")
+    linhas.extend([
+        f'    <div class="kpi-sub">{html.escape(str(sub))}</div>',
+        "</div>",
+    ])
+    return "\n".join(linhas)
 
 
 def render_kpi(
