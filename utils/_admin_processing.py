@@ -15,7 +15,7 @@ from typing import ClassVar, Generic, TypeVar
 import numpy as np
 import pandas as pd
 
-from utils._periods import converter_data
+from utils._periods import converter_data, ultimas_competencias
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -407,6 +407,41 @@ def preparar_consultivo(df: pd.DataFrame) -> ConsultivoPreparado:
 
     preparado = ProcessadorDeDados.processar_completo(preparado)
     return ConsultivoPreparado(preparado, colunas)
+
+
+def janela_ultimas_3_competencias(
+    fontes: list[pd.DataFrame],
+) -> tuple[pd.Timestamp, pd.Timestamp]:
+    """Janela das 3 competências mais recentes presentes nas fontes.
+
+    As competências são as encontradas nas bases carregadas (atual, mês
+    anterior e dois meses atrás), e não as últimas 3 do calendário: com a
+    base mais recente defasada, ancorar em hoje descartaria a competência
+    mais antiga carregada. Sem nenhuma data válida, volta-se à janela dos
+    últimos 3 meses do calendário como fallback.
+    """
+    encontrados: set[pd.Period] = set()
+    for fonte in fontes or []:
+        if fonte is None or fonte.empty:
+            continue
+        col_data = buscar_coluna(
+            fonte,
+            ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"],
+        )
+        if not col_data:
+            continue
+        encontrados.update(
+            ultimas_competencias(converter_data(fonte[col_data]), None)
+        )
+    if not encontrados:
+        hoje = pd.Timestamp.today().normalize()
+        return (hoje.to_period("M") - 2).start_time.normalize(), hoje
+    competencias = sorted(encontrados)[-3:]
+    # Sem normalize() no fim: ele cortaria registros do último dia da janela.
+    return (
+        competencias[0].start_time.normalize(),
+        competencias[-1].end_time,
+    )
 
 
 def montar_historico_admin(

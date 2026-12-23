@@ -28,6 +28,7 @@ from utils._admin_processing import (
     ProducaoPreparada,
     ResultadoFonte,
     carregar_fonte_segura,
+    janela_ultimas_3_competencias,
     montar_historico_admin,
     preparar_consultivo,
     preparar_producao_admin,
@@ -789,8 +790,12 @@ if not producao_disponivel:
     )
 
 # Janela rolling de três meses: recorte próprio, sem usar o filtro global.
-_inicio_historico_admin = (pd.Timestamp.today().to_period("M") - 2).start_time.normalize()
-_fim_historico_admin = pd.Timestamp.today().normalize()
+# As competências são as mais recentes presentes nas bases carregadas, e não
+# as do calendário — assim a base de dois meses atrás não é descartada
+# quando a competência atual está defasada em relação a hoje.
+_inicio_historico_admin, _fim_historico_admin = janela_ultimas_3_competencias(
+    [df_raw, df_raw_mes_anterior, df_raw_dois_meses_atras]
+)
 _colunas_historico_vazio = pd.DataFrame(
     columns=["Técnico", "Data", "Pontos", "Equipe"]
 )
@@ -1764,7 +1769,7 @@ with tab_mapa:
 
 with tab_historico_3m:
     render_section_header("🗓️", "Produção da operação · últimos 3 meses")
-    st.caption("Comparativo das competências atual e das duas anteriores, carregadas da pasta histórica. Os valores do mês em andamento são acumulados até a data disponível.")
+    st.caption("Comparativo das três competências mais recentes presentes nas bases carregadas (atual, mês anterior e dois meses atrás). Os valores da competência mais recente são acumulados até a última data disponível.")
     if df_historico_admin.empty:
         st.warning("Não foi possível montar o histórico. Confira os Secrets das planilhas das competências anterior e de dois meses atrás.")
     else:
@@ -1842,9 +1847,12 @@ with tab_insights_admin:
         if producao_disponivel:
             insight_df = df_historico_admin.copy()
             insight_df["Competência"] = insight_df["Data"].dt.to_period("M")
-            competencia_atual = pd.Timestamp.today().to_period("M")
+            # "Mês atual" é o da última data do histórico carregado; ancorar
+            # em hoje interpretaria a defasagem da base como queda de 100%.
+            ultima_data_historico = insight_df["Data"].max().normalize()
+            competencia_atual = ultima_data_historico.to_period("M")
             competencia_anterior = competencia_atual - 1
-            hoje = pd.Timestamp.today().normalize()
+            hoje = ultima_data_historico
             inicio_atual = competencia_atual.start_time
             inicio_anterior = competencia_anterior.start_time
             fim_anterior = min(

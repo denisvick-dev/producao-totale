@@ -15,6 +15,7 @@ from utils._periods import (
     filtrar_mes_anterior_equivalente,
     filtrar_periodo,
     periodo_anterior_equivalente,
+    ultimas_competencias,
 )
 
 
@@ -86,6 +87,26 @@ class TestPeriods(unittest.TestCase):
     def test_shortcut_outside_source_is_rejected(self) -> None:
         with self.assertRaises(ValueError):
             calcular_atalho(MES_ANTERIOR, date(2026, 12, 1), date(2026, 12, 18))
+
+    def test_ultimas_competencias_usa_as_datas_presentes_nao_o_calendario(self) -> None:
+        datas = pd.Series(
+            ["2026-09-10", "2026-10-05", "2026-11-18", "2026-11-01", "inválida"]
+        )
+        competencias = [str(p) for p in ultimas_competencias(datas, 3)]
+        self.assertEqual(competencias, ["2026-09", "2026-10", "2026-11"])
+
+    def test_ultimas_competencias_descarta_o_mês_mais_antigo_além_da_janela(self) -> None:
+        datas = pd.Series(
+            ["2026-08-10", "2026-09-10", "2026-10-05", "2026-11-18"]
+        )
+        competencias = [str(p) for p in ultimas_competencias(datas, 3)]
+        self.assertEqual(competencias, ["2026-09", "2026-10", "2026-11"])
+        todas = [str(p) for p in ultimas_competencias(datas, None)]
+        self.assertEqual(todas, ["2026-08", "2026-09", "2026-10", "2026-11"])
+
+    def test_ultimas_competencias_sem_datas_validas(self) -> None:
+        self.assertEqual(ultimas_competencias(pd.Series([], dtype=object)), [])
+        self.assertEqual(ultimas_competencias(pd.Series(["inválida", None])), [])
 
 
 if __name__ == "__main__":

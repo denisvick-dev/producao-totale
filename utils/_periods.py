@@ -56,6 +56,30 @@ def converter_data(series: pd.Series) -> pd.Series:
     return pd.to_datetime(texto, errors="coerce", dayfirst=True)
 
 
+def ultimas_competencias(
+    datas: pd.Series, quantidade: int | None = 3
+) -> list[pd.Period]:
+    """Competências (mês/ano) mais recentes presentes em ``datas``, em ordem.
+
+    A janela de "últimos 3 meses" deve acompanhar as bases efetivamente
+    carregadas, e não o calendário: se a competência mais recente da fonte é
+    novembro e hoje é dezembro, ancorar em ``today`` descartaria outubro e
+    novembro mostraria só dois meses. Datas inválidas são ignoradas.
+    ``quantidade=None`` devolve todas as competências encontradas.
+    """
+    if datas is None or len(datas) == 0:
+        return []
+    validas = converter_data(pd.Series(datas)).dropna()
+    if validas.empty:
+        return []
+    encontradas = sorted(set(validas.dt.to_period("M")))
+    if quantidade is None:
+        return encontradas
+    if quantidade <= 0:
+        return []
+    return encontradas[-quantidade:]
+
+
 def limites_periodo(
     df: pd.DataFrame, coluna_data: str | None
 ) -> tuple[date, date] | None:

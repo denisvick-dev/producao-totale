@@ -41,7 +41,8 @@ centralizados em `utils/_config.py`. Para trocar a competência sem editar
 código, use os Secrets `producao_spreadsheet_id` e
 `producao_mes_anterior_spreadsheet_id`. A aba **Últimos 3 meses** da página
 Produtividade usa ainda `producao_dois_meses_atras_spreadsheet_id` para a
-competência de dois meses atrás (por padrão, setembro/2026). Atualize esse
+competência de dois meses atrás (por padrão, outubro/2026; a anterior é
+novembro/2026). Atualize esses
 Secret junto com o arquivo de mês anterior a cada nova competência; o painel
 filtra os dados do técnico logado antes de agregar os resultados.
 
@@ -115,7 +116,10 @@ produção e de atalhos para as páginas de detalhe. Os números vêm de
 `utils/_home_data.py`, com cache; se alguma fonte estiver indisponível, a página
 mostra um aviso em vez de falhar. A base de produção é lida pelo mesmo parser de
 `pages/producao.py`, então os dois painéis não divergem por diferença de abas ou
-fallback de download. O cálculo oficial continua nas páginas específicas.
+fallback de download. O cálculo oficial continua nas páginas específicas. A
+Visão Geral mostra também a **pontuação dos últimos 3 meses** (competências mais
+recentes presentes nas bases atual, anterior e histórica; `resumo_ultimos_3_meses`
+em `utils/_home_data.py`), com os meses sem registros zerados.
 
 ## Produtividade e Painel de Metas
 
@@ -127,7 +131,10 @@ mesmo recorte no técnico e na operação; o mês anterior equivalente mostra su
 datas e não apresenta percentual quando a cobertura é parcial. As janelas dos
 cenários são limitadas ao filtro. A comparação semanal de 14 dias e o histórico de
 três competências têm recortes próprios e legendas explícitas: esse histórico usa
-competências cheias, com o mês corrente acumulado até a data disponível. A aba de metas mostra três cenários de fechamento
+competências cheias, com o mês corrente acumulado até a data disponível; a janela
+de três meses usa as três competências mais recentes presentes nas bases
+carregadas — e não o calendário — para não descartar a base histórica quando a
+competência atual está defasada. A aba de metas mostra três cenários de fechamento
 (conservador, provável e otimista), os pontos/dia necessários, uma
 classificação simplificada de chance (alta/média/baixa) e os dias úteis
 restantes. Os botões abaixo da tabela abrem as O.S. que compõem o acumulado de

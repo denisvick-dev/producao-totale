@@ -29,6 +29,7 @@ from utils._periods import (
     filtrar_periodo,
     formatar_periodo,
     limites_periodo,
+    ultimas_competencias,
 )
 from utils._periods import converter_data as converter_data_compartilhada
 from utils._production_processing import (
@@ -157,7 +158,7 @@ def render_sidebar_perfil() -> None:
 # ====================================================
 SPREADSHEET_ID_PRODUCAO = "11Dp9WdZYUrT_LBvfo07Mi8muKXZykU7v"
 SPREADSHEET_ID_ATIVOS = "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg"
-SPREADSHEET_ID_PRODUCAO_MES_ANTERIOR = "1vGWZaUL9AHLKHSr5gD0yoOx4dqYaAyHf"
+SPREADSHEET_ID_PRODUCAO_MES_ANTERIOR = "1bW7MIzITKAztuJw7IdRpLL0JvatGNXAS"
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -1231,10 +1232,26 @@ meta_dia_principal = (
 
 # Prepara janela histórica pessoal de 3 competências sem misturar o cálculo
 # mensal das metas: mês atual + as duas bases históricas configuradas.
+# As competências exibidas são as 3 mais recentes presentes nas bases
+# brutas (não as do calendário): ancorar em hoje descartaria a base de dois
+# meses atrás sempre que a competência atual estivesse defasada.
 _fontes_3m = [df_prod, df_prod_mes_ant, df_prod_dois_meses]
+_fontes_brutas_3m = [df_raw, df_raw_mes_ant, df_prod_dois_meses_raw]
+_competencias_esperadas_3m: set[pd.Period] = set()
+for _fonte_bruta_3m in _fontes_brutas_3m:
+    if _fonte_bruta_3m is None or _fonte_bruta_3m.empty:
+        continue
+    _col_bruta_3m = Utilitarios.buscar_coluna(
+        _fonte_bruta_3m, ["DATA", "DATA AGENDAMENTO", "DATA CONCLUSÃO", "DATA_EXECUCAO", "DATE"]
+    )
+    if _col_bruta_3m:
+        _competencias_esperadas_3m.update(
+            ultimas_competencias(
+                Utilitarios.converter_data(_fonte_bruta_3m[_col_bruta_3m]), None
+            )
+        )
+
 _registros_3m: list[pd.DataFrame] = []
-_inicio_3m = (pd.Timestamp.today().to_period("M") - 2).start_time.normalize()
-_fim_3m = pd.Timestamp.today().normalize()
 for _fonte_3m in _fontes_3m:
     if _fonte_3m.empty:
         continue
@@ -1251,9 +1268,6 @@ for _fonte_3m in _fontes_3m:
         "Pontos": Utilitarios.normalizar_pontos(_fonte_3m[_col_pontos_3m]),
     }).dropna(subset=["Data"])
     _normalizada_3m["Data"] = pd.to_datetime(_normalizada_3m["Data"])
-    _normalizada_3m = _normalizada_3m[
-        _normalizada_3m["Data"].between(_inicio_3m, _fim_3m)
-    ].copy()
     if not _normalizada_3m.empty:
         _registros_3m.append(_normalizada_3m)
 
@@ -1261,11 +1275,39 @@ df_historico_3m = (
     pd.concat(_registros_3m, ignore_index=True)
     if _registros_3m else pd.DataFrame(columns=["Data", "Pontos"])
 )
-if not df_historico_3m.empty:
-    df_historico_3m["Competência"] = df_historico_3m["Data"].dt.to_period("M").dt.to_timestamp()
-    resumo_3m = df_historico_3m.groupby("Competência", sort=True).agg(
-        **{"Pontos": ("Pontos", "sum"), "O.S.": ("Pontos", "size"), "Dias com produção": ("Data", lambda serie: serie.dt.normalize().nunique())}
-    ).reset_index()
+if not _competencias_esperadas_3m and not df_historico_3m.empty:
+    _competencias_esperadas_3m.update(
+        ultimas_competencias(df_historico_3m["Data"], None)
+    )
+_competencias_3m = sorted(_competencias_esperadas_3m)[-3:]
+if not df_historico_3m.empty and _competencias_3m:
+    df_historico_3m = df_historico_3m[
+        df_historico_3m["Data"].dt.to_period("M").isin(_competencias_3m)
+    ].copy()
+if _competencias_3m:
+    df_historico_3m["Competência"] = (
+        df_historico_3m["Data"].dt.to_period("M").dt.to_timestamp()
+        if not df_historico_3m.empty
+        else pd.Series(dtype="datetime64[ns]")
+    )
+    if not df_historico_3m.empty:
+        _resumo_3m = df_historico_3m.groupby("Competência", sort=True).agg(
+            **{"Pontos": ("Pontos", "sum"), "O.S.": ("Pontos", "size"), "Dias com produção": ("Data", lambda serie: serie.dt.normalize().nunique())}
+        )
+    else:
+        _resumo_3m = pd.DataFrame(
+            columns=["Pontos", "O.S.", "Dias com produção"], dtype=float
+        )
+        _resumo_3m.index = pd.DatetimeIndex([], name="Competência")
+    _competencias_ts_3m = pd.DatetimeIndex(
+        [periodo.start_time.normalize() for periodo in _competencias_3m],
+        name="Competência",
+    )
+    resumo_3m = (
+        _resumo_3m.reindex(_competencias_ts_3m)
+        .fillna({"Pontos": 0.0, "O.S.": 0, "Dias com produção": 0})
+        .reset_index()
+    )
     resumo_3m["Competência"] = resumo_3m["Competência"].dt.strftime("%m/%Y")
 else:
     resumo_3m = pd.DataFrame(columns=["Competência", "Pontos", "O.S.", "Dias com produção"])
@@ -1429,8 +1471,10 @@ with tab_resumo:
     with st.container(border=True):
         render_section_header("📅", "Histórico Operacional — Últimos 3 Meses")
         st.caption(
-            "Recorte próprio: competências cheias, sem aplicar as datas do filtro "
-            "principal. A competência corrente é acumulada somente até a data disponível."
+            "Recorte próprio: as três competências mais recentes presentes nas bases "
+            "carregadas (atual, mês anterior e dois meses atrás), sem aplicar as datas "
+            "do filtro principal. A mais recente é acumulada até a última data da base; "
+            "meses sem registros seus aparecem zerados."
         )
         if not resumo_3m.empty:
             colunas_mes = st.columns(min(len(resumo_3m), 3))
@@ -1788,9 +1832,10 @@ with tab_historico:
 with tab_ultimos_meses:
     render_section_header("🗓️", "Minha produção · últimos 3 meses")
     st.caption(
-        "Recorte próprio: competências cheias dos três meses-calendário mais "
-        "recentes, sem aplicar as datas do filtro principal. A competência corrente "
-        "vai somente até a data disponível; inclui apenas registros da sua conta."
+        "Recorte próprio: as três competências mais recentes presentes nas bases "
+        "carregadas, sem aplicar as datas do filtro principal. A competência mais "
+        "recente vai até a última data da base; meses sem registros seus aparecem "
+        "zerados. Inclui apenas registros da sua conta."
     )
     if resumo_3m.empty:
         st.info("Não foram encontrados registros com data e pontos nas bases dos últimos três meses.")

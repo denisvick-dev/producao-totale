@@ -220,6 +220,13 @@ class TestAdminAppSmoke(unittest.TestCase):
                 for metric in at.metric
             )
         )
+        # 310 pts em cada uma das competências out/nov/dez das bases fictícias.
+        self.assertTrue(
+            any(
+                metric.label == "Pontos nos 3 meses" and metric.value == "930,00"
+                for metric in at.metric
+            )
+        )
 
     def test_admin_kpi_subtitles_stay_inside_the_html_block(self) -> None:
         at = self.executar()
@@ -314,6 +321,13 @@ class TestProducaoAppSmoke(unittest.TestCase):
             )
         )
         self.assertIn("Comparativo com o mês anterior", textos(at))
+        self.assertIn("Minha produção · últimos 3 meses", textos(at))
+        self.assertTrue(
+            any(
+                "três competências mais recentes presentes nas bases" in valor
+                for valor in legendas
+            )
+        )
 
     def test_production_labels_partial_previous_coverage(self) -> None:
         at = self.executar(parcial=True)

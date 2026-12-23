@@ -12,6 +12,7 @@ from utils._admin_processing import (
     ProcessadorDeDados,
     ProcessamentoAdmin,
     carregar_fonte_segura,
+    janela_ultimas_3_competencias,
     montar_historico_admin,
     normalizar_pontos,
     preparar_consultivo,
@@ -166,6 +167,27 @@ class TestAdminProcessingRules(unittest.TestCase):
 
         self.assertEqual(historico["Pontos"].sum(), 30.0)
         self.assertEqual(len(historico), 2)
+
+    def test_janela_usa_as_competencias_presentes_nas_bases(self) -> None:
+        def base(*datas: str) -> pd.DataFrame:
+            return pd.DataFrame(
+                {"DATA": list(datas), "TECNICO": ["A"] * len(datas), "PONTOS": [1.0] * len(datas)}
+            )
+
+        # Bases defasadas em relação ao calendário (novembro é a mais
+        # recente): a janela cobre set–nov, sem descartar setembro.
+        inicio, fim = janela_ultimas_3_competencias(
+            [base("2026-11-18"), base("2026-10-10"), base("2026-09-15", "2026-08-20")]
+        )
+        self.assertEqual(inicio, pd.Timestamp("2026-09-01"))
+        self.assertEqual(fim.normalize(), pd.Timestamp("2026-11-30"))
+        self.assertGreater(fim, pd.Timestamp("2026-11-30"))
+
+    def test_janela_sem_datas_usa_os_ultimos_3_meses_do_calendario(self) -> None:
+        inicio, fim = janela_ultimas_3_competencias([pd.DataFrame()])
+        hoje = pd.Timestamp.today().normalize()
+        self.assertEqual(fim, hoje)
+        self.assertEqual(inicio, (hoje.to_period("M") - 2).start_time.normalize())
 
 
 if __name__ == "__main__":
