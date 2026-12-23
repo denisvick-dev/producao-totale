@@ -20,7 +20,11 @@ import streamlit as st
 from utils._config import (
     get_consultivo_spreadsheet_id,
     get_indicadores_spreadsheet_id,
+    get_producao_dois_meses_atras_spreadsheet_id,
+    get_producao_mes_anterior_spreadsheet_id,
+    get_producao_spreadsheet_id,
 )
+from utils._periods import ultimas_competencias
 from utils._datasources import (
     baixar_autenticado,
     baixar_url,
@@ -196,6 +200,167 @@ def _dias_uteis_restantes(data_referencia: pd.Timestamp) -> int:
 def _carregar_producao() -> pd.DataFrame:
     """Prévia e Produtividade usam o mesmo parser Prod + Gpon e os mesmos fallbacks."""
     return carregar_base_producao(baixador=_baixar_arquivo)
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _carregar_producao_por_id(file_id: str) -> pd.DataFrame:
+    """Base de uma competência pelo ID (atual, anterior ou dois meses atrás)."""
+    if not file_id:
+        return pd.DataFrame()
+    return carregar_base_producao(file_id=file_id, baixador=_baixar_arquivo)
+
+
+def montar_resumo_ultimos_3_meses(
+    fontes: list[pd.DataFrame],
+    nome: str,
+    login: str,
+    user: str,
+    is_admin: bool = False,
+) -> dict[str, Any]:
+    """Pontuação das 3 competências mais recentes presentes nas bases.
+
+    As competências exibidas são as mais recentes encontradas nas fontes
+    carregadas (sem filtro de técnico), e não as do calendário — assim, uma
+    base atual defasada em relação a hoje não faz o terceiro mês some da
+    tela. Meses sem registros do técnico aparecem zerados. Para admin, os
+    valores são da operação inteira.
+    """
+    competencias_encontradas: set[pd.Period] = set()
+    partes: list[pd.DataFrame] = []
+    for fonte in fontes or []:
+        if fonte is None or fonte.empty:
+            continue
+        col_pontos = _encontrar_coluna(fonte, _PONTOS_COLS)
+        col_data = _encontrar_coluna(fonte, _DATA_COLS)
+        if not col_pontos or not col_data:
+            continue
+        trabalho = fonte.copy()
+        trabalho["_PONTOS"] = _normalizar_pontos(trabalho[col_pontos])
+        trabalho["_DATA"] = _converter_data(trabalho[col_data])
+        competencias_encontradas.update(
+            ultimas_competencias(trabalho["_DATA"], None)
+        )
+        if not is_admin:
+            trabalho = _filtrar_tecnico(trabalho, nome, login, user)
+        if trabalho.empty:
+            continue
+        partes.append(
+            trabalho[["_DATA", "_PONTOS"]].dropna(subset=["_DATA"]).copy()
+        )
+
+    registros = (
+        pd.concat(partes, ignore_index=True)
+        if partes
+        else pd.DataFrame(columns=["_DATA", "_PONTOS"])
+    )
+    if not competencias_encontradas and not registros.empty:
+        competencias_encontradas.update(
+            ultimas_competencias(registros["_DATA"], None)
+        )
+    competencias = sorted(competencias_encontradas)[-3:]
+
+    if not competencias:
+        return {
+            "ok": False,
+            "motivo": "bases de produção indisponíveis para o histórico",
+            "meses": [],
+            "total_pontos": 0.0,
+            "total_os": 0,
+            "data_ref": None,
+        }
+
+    if not registros.empty:
+        registros = registros[
+            registros["_DATA"].dt.to_period("M").isin(competencias)
+        ].copy()
+
+    if registros.empty:
+        meses = [
+            {
+                "competencia": periodo.strftime("%m/%Y"),
+                "pontos": 0.0,
+                "os": 0,
+                "dias_com_producao": 0,
+            }
+            for periodo in competencias
+        ]
+        return {
+            "ok": False,
+            "motivo": (
+                "bases de produção sem registros"
+                if is_admin
+                else "nenhum registro de produção para o login nos últimos 3 meses"
+            ),
+            "meses": meses,
+            "total_pontos": 0.0,
+            "total_os": 0,
+            "data_ref": None,
+        }
+
+    registros["Competência"] = registros["_DATA"].dt.to_period("M")
+    agrupado = (
+        registros.groupby("Competência", sort=True)
+        .agg(
+            Pontos=("_PONTOS", "sum"),
+            **{
+                "O.S.": ("_PONTOS", "size"),
+                "Dias com produção": (
+                    "_DATA",
+                    lambda serie: serie.dt.normalize().nunique(),
+                ),
+            },
+        )
+        .reindex(pd.PeriodIndex(competencias, freq="M"))
+        .fillna({"Pontos": 0.0, "O.S.": 0, "Dias com produção": 0})
+    )
+    meses = [
+        {
+            "competencia": periodo.strftime("%m/%Y"),
+            "pontos": float(agrupado.loc[periodo, "Pontos"]),
+            "os": int(agrupado.loc[periodo, "O.S."]),
+            "dias_com_producao": int(agrupado.loc[periodo, "Dias com produção"]),
+        }
+        for periodo in competencias
+    ]
+    return {
+        "ok": True,
+        "motivo": "",
+        "meses": meses,
+        "total_pontos": float(agrupado["Pontos"].sum()),
+        "total_os": int(agrupado["O.S."].sum()),
+        "data_ref": registros["_DATA"].max().normalize().date(),
+    }
+
+
+def resumo_ultimos_3_meses(
+    nome: str, login: str, user: str, is_admin: bool = False
+) -> dict[str, Any]:
+    """Pontuação dos últimos 3 meses nas bases atual, anterior e histórica.
+
+    Cada fonte é isolada: se uma planilha falhar, as demais continuam
+    alimentando o resumo e o mês correspondente pode aparecer zerado/sem
+    registros em vez de derrubar a Visão Geral.
+    """
+    ids: list[str] = []
+    for obter_id in (
+        get_producao_spreadsheet_id,
+        get_producao_mes_anterior_spreadsheet_id,
+        get_producao_dois_meses_atras_spreadsheet_id,
+    ):
+        try:
+            file_id = str(obter_id() or "")
+        except Exception:
+            file_id = ""
+        if file_id and file_id not in ids:
+            ids.append(file_id)
+
+    fontes: list[pd.DataFrame] = []
+    for file_id in ids:
+        try:
+            fontes.append(_carregar_producao_por_id(file_id))
+        except Exception:
+            fontes.append(pd.DataFrame())
+    return montar_resumo_ultimos_3_meses(fontes, nome, login, user, is_admin)
 
 
 def resumo_producao(

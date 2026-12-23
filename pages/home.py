@@ -28,6 +28,7 @@ from utils._home_data import (
     resumo_consultivo,
     resumo_indicadores,
     resumo_producao,
+    resumo_ultimos_3_meses,
 )
 
 st.set_page_config(
@@ -115,6 +116,19 @@ nome_escala_folga = ""
 hoje_local = pd.Timestamp.now(tz=ZoneInfo("America/Sao_Paulo")).date()
 with st.spinner("Reunindo seu resumo..."):
     producao = resumo_producao(nome_logado, login_logado, user_logado, is_admin)
+    try:
+        ultimos_3_meses = resumo_ultimos_3_meses(
+            nome_logado, login_logado, user_logado, is_admin
+        )
+    except Exception:
+        # O histórico não pode derrubar a Visão Geral quando uma fonte falha.
+        ultimos_3_meses = {
+            "ok": False,
+            "motivo": "histórico de produção indisponível",
+            "meses": [],
+            "total_pontos": 0.0,
+            "total_os": 0,
+        }
     consultivo = resumo_consultivo(nome_logado, login_logado, user_logado, is_admin)
     qualidade = resumo_indicadores(login_logado, user_logado)
     if not is_admin and login_logado:
@@ -405,6 +419,54 @@ if producao.get("ok"):
     st.caption(
         f"Prévia da base de produção até {producao['data_ref'].strftime('%d/%m/%Y')}. "
         "A projeção e os detalhes completos ficam em Produtividade."
+    )
+
+
+# ====================================================
+# 5C. PONTUAÇÃO · ÚLTIMOS 3 MESES
+# ====================================================
+st.divider()
+render_section_header(
+    "🗓️",
+    "Pontuação · últimos 3 meses",
+    badge="Operação" if is_admin else "Sua produção",
+)
+if ultimos_3_meses.get("ok") and ultimos_3_meses.get("meses"):
+    meses_3m = ultimos_3_meses["meses"]
+    colunas_3m = st.columns(len(meses_3m) + 1)
+    for coluna_3m, mes_3m in zip(colunas_3m, meses_3m):
+        render_kpi(
+            coluna_3m,
+            f"Pontos · {mes_3m['competencia']}",
+            fmt_num(mes_3m["pontos"], 2),
+            sub=f"{fmt_num(mes_3m['os'])} O.S. · {fmt_num(mes_3m['dias_com_producao'])} dias com produção",
+            tema="azul",
+            colorida=True,
+        )
+    render_kpi(
+        colunas_3m[-1],
+        "Total · 3 meses",
+        fmt_num(ultimos_3_meses["total_pontos"], 2),
+        sub=f"{fmt_num(ultimos_3_meses['total_os'])} O.S. no período",
+        tema="verde",
+        colorida=True,
+    )
+    data_ref_3m = ultimos_3_meses.get("data_ref")
+    st.caption(
+        "Competências mais recentes presentes nas bases carregadas (atual, mês "
+        "anterior e dois meses atrás), com cache. "
+        + (
+            f"Último registro em {data_ref_3m.strftime('%d/%m/%Y')}. "
+            if isinstance(data_ref_3m, date)
+            else ""
+        )
+        + "Meses sem registros aparecem zerados. Detalhes em Produtividade, aba Últimos 3 meses."
+    )
+else:
+    st.info(
+        "Histórico indisponível: "
+        f"{ultimos_3_meses.get('motivo', 'bases de produção sem dados')}. "
+        "Confira os Secrets das competências anterior e de dois meses atrás."
     )
 
 

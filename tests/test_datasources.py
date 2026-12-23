@@ -115,5 +115,71 @@ class TestBaseProducao(unittest.TestCase):
         self.assertIn("indisponível", resumo["motivo"])
 
 
+def _fontes_ultimos_3_meses() -> list[pd.DataFrame]:
+    """Bases set/out/nov/2026; o técnico só tem registros em set e nov."""
+    novembro = pd.DataFrame(
+        {
+            "Data Agendamento": ["2026-11-05", "2026-11-18", "2026-11-18"],
+            "Matrícula": ["Z700478", "Z700478", "OUTRO"],
+            "Pontos": [10.0, 5.0, 99.0],
+        }
+    )
+    outubro = pd.DataFrame(
+        {
+            "Data Agendamento": ["2026-10-10"],
+            "Matrícula": ["OUTRO"],
+            "Pontos": [50.0],
+        }
+    )
+    setembro = pd.DataFrame(
+        {
+            "Data Agendamento": ["2026-08-20", "2026-09-15"],
+            "Matrícula": ["Z700478", "Z700478"],
+            "Pontos": [1000.0, 7.5],
+        }
+    )
+    return [novembro, outubro, setembro]
+
+
+class TestUltimos3Meses(unittest.TestCase):
+    def test_pontuacao_dos_ultimos_3_meses_do_tecnico(self) -> None:
+        resumo = _home_data.montar_resumo_ultimos_3_meses(
+            _fontes_ultimos_3_meses(), "", "Z700478", "", False
+        )
+
+        self.assertTrue(resumo["ok"])
+        # Agosto fica fora da janela; outubro sai zerado (sem O.S. do técnico).
+        self.assertEqual(
+            [
+                (mes["competencia"], mes["pontos"], mes["os"])
+                for mes in resumo["meses"]
+            ],
+            [("09/2026", 7.5, 1), ("10/2026", 0.0, 0), ("11/2026", 15.0, 2)],
+        )
+        self.assertEqual(resumo["meses"][2]["dias_com_producao"], 2)
+        self.assertAlmostEqual(resumo["total_pontos"], 22.5)
+        self.assertEqual(resumo["total_os"], 3)
+        self.assertEqual(resumo["data_ref"].isoformat(), "2026-11-18")
+
+    def test_admin_ve_pontuacao_da_operacao_nos_3_meses(self) -> None:
+        resumo = _home_data.montar_resumo_ultimos_3_meses(
+            _fontes_ultimos_3_meses(), "", "", "", True
+        )
+
+        self.assertTrue(resumo["ok"])
+        self.assertEqual(
+            [(mes["competencia"], mes["pontos"]) for mes in resumo["meses"]],
+            [("09/2026", 7.5), ("10/2026", 50.0), ("11/2026", 114.0)],
+        )
+
+    def test_sem_fontes_devolve_aviso_sem_quebrar(self) -> None:
+        resumo = _home_data.montar_resumo_ultimos_3_meses(
+            [pd.DataFrame()], "TECNICO", "LOGIN", "USER", False
+        )
+        self.assertFalse(resumo["ok"])
+        self.assertEqual(resumo["meses"], [])
+        self.assertIn("indisponíveis", resumo["motivo"])
+
+
 if __name__ == "__main__":
     unittest.main()

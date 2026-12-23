@@ -5,10 +5,11 @@ import streamlit as st
 
 USERS_SPREADSHEET_ID: str = "1MolnI0nY4SHWsuqqpa0QTKJ9Phuq1RH5YB2caWKuyVE"
 PRODUCAO_SPREADSHEET_ID: str = "11Dp9WdZYUrT_LBvfo07Mi8muKXZykU7v"
-PRODUCAO_MES_ANTERIOR_SPREADSHEET_ID: str = "1vGWZaUL9AHLKHSr5gD0yoOx4dqYaAyHf"
-# Arquivo histórico de setembro/2026 para completar a janela atual de 3 meses.
+PRODUCAO_MES_ANTERIOR_SPREADSHEET_ID: str = "1bW7MIzITKAztuJw7IdRpLL0JvatGNXAS"
+# Competência anterior = novembro/2026 ("Produção Novembro 26.xlsx").
+# Arquivo histórico de outubro/2026 para completar a janela atual de 3 meses.
 # O Secret producao_dois_meses_atras_spreadsheet_id permite atualizar a competência.
-PRODUCAO_DOIS_MESES_ATRAS_SPREADSHEET_ID: str = "1V5uFByW6gSg4FRCDYAqw9CPY0WFknmok"
+PRODUCAO_DOIS_MESES_ATRAS_SPREADSHEET_ID: str = "1vGWZaUL9AHLKHSr5gD0yoOx4dqYaAyHf"
 ATIVOS_SPREADSHEET_ID: str = "1LQKDcLshC6XSXLBVWaEYSpxrro6uydyU9pwDLc38pEg"
 CONSULTIVO_SPREADSHEET_ID: str = "1YOWJ0HuGcEP2vJaZwl2kcgrtNgsoMBDs"
 FOLGAS_SPREADSHEET_ID: str = "1M4PURv2GlzpZkDu3_gfmIsU7hXxlzUwdgA3b91assiM"
