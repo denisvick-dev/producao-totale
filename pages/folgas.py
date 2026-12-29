@@ -325,14 +325,10 @@ opcoes_mes = [
     f"{meses_nomes[mes - 1].capitalize()} {ano}"
     for ano, mes in meses_disponiveis
 ]
-col_periodo, col_seletor = st.columns([3, 1])
-with col_seletor:
-    with st.container(key="folgas-mes-selector"):
-        mes_selecionado = st.selectbox(
-            "Mês do calendário",
-            opcoes_mes,
-            key="mes_calendario_folgas",
-        )
+mes_selecionado = st.session_state.get("mes_calendario_folgas", opcoes_mes[0])
+if mes_selecionado not in opcoes_mes:
+    mes_selecionado = opcoes_mes[0]
+    st.session_state["mes_calendario_folgas"] = mes_selecionado
 ano_selecionado, mes_selecionado_numero = meses_disponiveis[
     opcoes_mes.index(mes_selecionado)
 ]
@@ -362,14 +358,13 @@ else:
 rotulo_inicio = f"{datas_exibicao[0].day} de {meses_nomes[datas_exibicao[0].month - 1]} de {datas_exibicao[0].year}"
 rotulo_fim_dia = "1º" if datas_exibicao[-1].day == 1 else str(datas_exibicao[-1].day)
 rotulo_fim = f"{rotulo_fim_dia} de {meses_nomes[datas_exibicao[-1].month - 1]} de {datas_exibicao[-1].year}"
-with col_periodo:
-    st.markdown(
-        f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
-        f"{html.escape(rotulo_inicio)} a {html.escape(rotulo_fim)}</div>"
-        f"<div class='folgas-month-caption'>{len(datas_periodo)} dia{'s' if len(datas_periodo) != 1 else ''} "
-        "de escala · semana de segunda a domingo</div></div></div>",
-        unsafe_allow_html=True,
-    )
+st.markdown(
+    f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
+    f"{html.escape(rotulo_inicio)} a {html.escape(rotulo_fim)}</div>"
+    f"<div class='folgas-month-caption'>{len(datas_periodo)} dia{'s' if len(datas_periodo) != 1 else ''} "
+    "de escala · semana de segunda a domingo</div></div></div>",
+    unsafe_allow_html=True,
+)
 
 agenda = agenda[agenda["Data"].isin(datas_periodo)].copy()
 folgas = agenda[agenda["Escala"].isin(FOLGAS)].copy()
@@ -379,6 +374,15 @@ k1, k2, k3 = st.columns(3)
 render_kpi(k1, "Folgas no período", str(len(folgas)), "F · FC · FF", tema="azul", colorida=True)
 render_kpi(k2, "Próximas folgas", str(len(proximas)), "A partir de hoje", tema="verde", colorida=True)
 render_kpi(k3, "Domingos de folga", str(domingos), "No período da escala", tema="laranja", colorida=True)
+
+_, col_seletor = st.columns([3, 1])
+with col_seletor:
+    with st.container(key="folgas-mes-selector"):
+        st.selectbox(
+            "Mês do calendário",
+            opcoes_mes,
+            key="mes_calendario_folgas",
+        )
 
 render_calendar(registro_pessoal, datas_exibicao)
 render_legenda()
