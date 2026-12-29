@@ -82,6 +82,20 @@ st.markdown(
       .folgas-calendar-head { display:flex; justify-content:space-between; align-items:center; gap:12px; margin:26px 0 14px; }
       .folgas-month-title { color:#012869; font-size:25px; font-weight:900; letter-spacing:-.025em; }
       .folgas-month-caption { color:#64748B; font-size:14px; margin-top:4px; }
+      .st-key-folgas-mes-selector { padding:8px 12px 2px; border:1px solid #C5D3E2;
+        border-left:4px solid #F37C04; border-radius:12px; background:#F8FAFC;
+        box-shadow:0 4px 12px rgba(1,40,105,.08); }
+      .st-key-folgas-mes-selector [data-testid="stWidgetLabel"] p { color:#012869 !important;
+        font-size:13px !important; font-weight:800 !important; }
+      .st-key-folgas-mes-selector [data-baseweb="select"] > div { min-height:46px;
+        border:2px solid #9BB3CE !important; border-radius:9px !important;
+        background:#FFFFFF !important; box-shadow:0 1px 3px rgba(1,40,105,.08);
+        transition:border-color .2s ease, box-shadow .2s ease; }
+      .st-key-folgas-mes-selector [data-baseweb="select"] > div:hover { border-color:#012869 !important; }
+      .st-key-folgas-mes-selector [data-baseweb="select"]:focus-within > div {
+        border-color:#F37C04 !important; box-shadow:0 0 0 3px rgba(243,124,4,.22) !important; }
+      .st-key-folgas-mes-selector [data-baseweb="select"] span { color:#0F172A !important;
+        font-size:15px !important; font-weight:700 !important; }
       .folgas-calendar { display:grid; grid-template-columns:repeat(7,minmax(0,1fr)); gap:9px; }
       .folgas-weekday { padding:4px 2px 8px; color:#51657B; text-align:center; font-size:13px; font-weight:900; letter-spacing:.07em; text-transform:uppercase; }
       .folgas-day { min-height:126px; padding:13px 12px; border:1px solid #E2E8F0; border-radius:14px; background:#FFFFFF; }
@@ -313,11 +327,12 @@ opcoes_mes = [
 ]
 col_periodo, col_seletor = st.columns([3, 1])
 with col_seletor:
-    mes_selecionado = st.selectbox(
-        "Mês do calendário",
-        opcoes_mes,
-        key="mes_calendario_folgas",
-    )
+    with st.container(key="folgas-mes-selector"):
+        mes_selecionado = st.selectbox(
+            "Mês do calendário",
+            opcoes_mes,
+            key="mes_calendario_folgas",
+        )
 ano_selecionado, mes_selecionado_numero = meses_disponiveis[
     opcoes_mes.index(mes_selecionado)
 ]
