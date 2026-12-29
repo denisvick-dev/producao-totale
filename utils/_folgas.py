@@ -127,10 +127,14 @@ def proxima_folga(record: dict[str, Any], a_partir_de: date) -> tuple[date, str]
     return candidatos[0] if candidatos else None
 
 
-def _as_rows_from_xlsx(content: bytes) -> list[list[Any]]:
-    """Lê a primeira aba sem cabeçalho para preservar as duas linhas de título."""
-    frame = pd.read_excel(io.BytesIO(content), header=None, sheet_name=0, engine="openpyxl")
-    return frame.where(pd.notna(frame), "").values.tolist()
+def _as_sheets_from_xlsx(content: bytes) -> list[tuple[str, list[list[Any]]]]:
+    """Lê todas as abas sem cabeçalho para preservar as linhas de título."""
+    workbook = pd.ExcelFile(io.BytesIO(content), engine="openpyxl")
+    sheets = []
+    for sheet_name in workbook.sheet_names:
+        frame = pd.read_excel(workbook, header=None, sheet_name=sheet_name)
+        sheets.append((sheet_name, frame.where(pd.notna(frame), "").values.tolist()))
+    return sheets
 
 
 def _parse_date(value: Any, default_year: int | None = None) -> date | None:
@@ -255,6 +259,41 @@ def parse_rows(rows: list[list[Any]]) -> dict[str, Any]:
     return {"records": records, "dates": all_dates}
 
 
+def parse_sheets(sheets: list[tuple[str, list[list[Any]]]]) -> dict[str, Any]:
+    """Combina registros e datas das abas de escala de uma planilha."""
+    records_by_login: dict[str, dict[str, Any]] = {}
+    all_dates: set[date] = set()
+    valid_sheets = 0
+
+    for sheet_name, rows in sheets:
+        try:
+            escala = parse_rows(rows)
+        except ValueError as exc:
+            logger.info("Aba %s ignorada ao carregar escala: %s", sheet_name, exc)
+            continue
+
+        valid_sheets += 1
+        all_dates.update(escala["dates"])
+        for record in escala["records"]:
+            login = record["login"]
+            existing = records_by_login.get(login)
+            if existing is None:
+                records_by_login[login] = {
+                    **record,
+                    "dias": dict(record["dias"]),
+                    "resumo": dict(record["resumo"]),
+                }
+                continue
+
+            existing["dias"].update(record["dias"])
+            for coluna, valor in record["resumo"].items():
+                existing["resumo"].setdefault(coluna, valor)
+
+    if not valid_sheets:
+        raise ValueError("Não encontrei abas com escalas válidas na planilha.")
+    return {"records": list(records_by_login.values()), "dates": sorted(all_dates)}
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def carregar_escala(sheet_id: str | None = None) -> dict[str, Any] | None:
     """Tenta exportação pública e depois acesso via service account."""
@@ -267,13 +306,26 @@ def carregar_escala(sheet_id: str | None = None) -> dict[str, Any] | None:
         response = requests.get(url, timeout=(5, 25))
         if response.status_code == 200 and response.content.startswith(b"PK"):
             try:
-                return parse_rows(_as_rows_from_xlsx(response.content))
+                return parse_sheets(_as_sheets_from_xlsx(response.content))
             except Exception:
                 logger.warning("Exportação XLSX da escala não pôde ser interpretada; tentando CSV.", exc_info=True)
     except requests.RequestException:
         logger.warning("Falha ao baixar exportação pública da escala.", exc_info=True)
 
-    # Exportação CSV preserva datas como strings (DD/MM) e funciona bem em planilhas públicas.
+    try:
+        credentials = get_credentials_dict()
+        if credentials:
+            import gspread
+
+            worksheets = gspread.service_account_from_dict(credentials).open_by_key(spreadsheet_id).worksheets()
+            return parse_sheets([
+                (worksheet.title, worksheet.get_all_values())
+                for worksheet in worksheets
+            ])
+    except Exception:
+        logger.exception("Não foi possível abrir a escala via service account.")
+
+    # A exportação CSV contém apenas a aba padrão; por isso é o último recurso.
     try:
         response = requests.get(
             f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/export?format=csv",
@@ -287,14 +339,4 @@ def carregar_escala(sheet_id: str | None = None) -> dict[str, Any] | None:
                 logger.warning("Exportação CSV da escala não pôde ser interpretada.", exc_info=True)
     except requests.RequestException:
         logger.warning("Falha ao baixar CSV público da escala.", exc_info=True)
-
-    try:
-        credentials = get_credentials_dict()
-        if credentials:
-            import gspread
-
-            worksheet = gspread.service_account_from_dict(credentials).open_by_key(spreadsheet_id).sheet1
-            return parse_rows(worksheet.get_all_values())
-    except Exception:
-        logger.exception("Não foi possível abrir a escala via service account.")
     return None

@@ -288,10 +288,6 @@ if registro_pessoal is None:
     st.stop()
 
 agenda = schedule_frame(registro_pessoal)
-agenda = agenda[agenda["Data"].isin(datas_calendario)].copy()
-folgas = agenda[agenda["Escala"].isin(FOLGAS)].copy()
-proximas = folgas[folgas["Data"] >= hoje].copy()
-domingos = int(folgas[folgas["Data"].map(lambda d: d.weekday() == 6)].shape[0])
 
 nome_exibido = (
     nome_logado.split()[0].title()
@@ -304,27 +300,72 @@ render_section_header(
     f"Olá, {nome_exibido}",
     badge=f"Login {login_exibido}",
 )
+
+meses_nomes = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
+st.markdown(
+    "<div class='folgas-block-title'>Calendário da escala</div>",
+    unsafe_allow_html=True,
+)
+meses_disponiveis = sorted({(dia.year, dia.month) for dia in datas_calendario})
+opcoes_mes = [
+    f"{meses_nomes[mes - 1].capitalize()} {ano}"
+    for ano, mes in meses_disponiveis
+]
+col_periodo, col_seletor = st.columns([3, 1])
+with col_seletor:
+    mes_selecionado = st.selectbox(
+        "Mês do calendário",
+        opcoes_mes,
+        key="mes_calendario_folgas",
+    )
+ano_selecionado, mes_selecionado_numero = meses_disponiveis[
+    opcoes_mes.index(mes_selecionado)
+]
+
+if (ano_selecionado, mes_selecionado_numero) == meses_disponiveis[0]:
+    datas_periodo = [
+        dia for dia in datas_calendario
+        if (dia.year, dia.month) == meses_disponiveis[0]
+    ]
+    datas_exibicao = datas_periodo
+else:
+    datas_periodo = [
+        dia for dia in datas
+        if (dia.year, dia.month) == (ano_selecionado, mes_selecionado_numero)
+    ]
+    inicio_mes = date(ano_selecionado, mes_selecionado_numero, 1)
+    proximo_mes = date(
+        ano_selecionado + (mes_selecionado_numero == 12),
+        mes_selecionado_numero % 12 + 1,
+        1,
+    )
+    datas_exibicao = [
+        inicio_mes + timedelta(days=offset)
+        for offset in range((proximo_mes - inicio_mes).days)
+    ]
+
+rotulo_inicio = f"{datas_exibicao[0].day} de {meses_nomes[datas_exibicao[0].month - 1]} de {datas_exibicao[0].year}"
+rotulo_fim_dia = "1º" if datas_exibicao[-1].day == 1 else str(datas_exibicao[-1].day)
+rotulo_fim = f"{rotulo_fim_dia} de {meses_nomes[datas_exibicao[-1].month - 1]} de {datas_exibicao[-1].year}"
+with col_periodo:
+    st.markdown(
+        f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
+        f"{html.escape(rotulo_inicio)} a {html.escape(rotulo_fim)}</div>"
+        f"<div class='folgas-month-caption'>{len(datas_periodo)} dia{'s' if len(datas_periodo) != 1 else ''} "
+        "de escala · semana de segunda a domingo</div></div></div>",
+        unsafe_allow_html=True,
+    )
+
+agenda = agenda[agenda["Data"].isin(datas_periodo)].copy()
+folgas = agenda[agenda["Escala"].isin(FOLGAS)].copy()
+proximas = folgas[folgas["Data"] >= hoje].copy()
+domingos = int(folgas[folgas["Data"].map(lambda d: d.weekday() == 6)].shape[0])
 k1, k2, k3 = st.columns(3)
 render_kpi(k1, "Folgas no período", str(len(folgas)), "F · FC · FF", tema="azul", colorida=True)
 render_kpi(k2, "Próximas folgas", str(len(proximas)), "A partir de hoje", tema="verde", colorida=True)
 render_kpi(k3, "Domingos de folga", str(domingos), "No período da escala", tema="laranja", colorida=True)
 
-meses_nomes = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"]
-rotulo_inicio = f"{data_inicio_calendario.day} de {meses_nomes[data_inicio_calendario.month - 1]} de {data_inicio_calendario.year}"
-rotulo_fim_dia = "1º" if data_fim_calendario.day == 1 else str(data_fim_calendario.day)
-rotulo_fim = f"{rotulo_fim_dia} de {meses_nomes[data_fim_calendario.month - 1]} de {data_fim_calendario.year}"
-
-st.markdown(
-    "<div class='folgas-block-title'>Calendário da escala</div>",
-    unsafe_allow_html=True,
-)
-st.markdown(
-    f"<div class='folgas-calendar-head'><div><div class='folgas-month-title'>"
-    f"{html.escape(rotulo_inicio)} a {html.escape(rotulo_fim)}</div>"
-    f"<div class='folgas-month-caption'>{len(datas_calendario)} dias de escala · semana de segunda a domingo</div></div></div>",
-    unsafe_allow_html=True,
-)
-render_calendar(registro_pessoal, datas_calendario)
+render_calendar(registro_pessoal, datas_exibicao)
 render_legenda()
 
 st.caption("Fonte: escala compartilhada no Google Drive. Em caso de divergência, confirme com a liderança.")

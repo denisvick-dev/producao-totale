@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import unittest
 from datetime import date, timedelta
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import pandas as pd
 from streamlit.testing.v1 import AppTest
 
 from utils._folgas import (
@@ -14,8 +16,10 @@ from utils._folgas import (
     CODIGOS_AFASTAMENTO,
     CODIGOS_TRABALHO,
     FOLGAS,
+    _as_sheets_from_xlsx,
     buscar_registro_pessoal,
     normalizar_codigo,
+    parse_sheets,
     parse_rows,
     proxima_folga,
 )
@@ -23,6 +27,48 @@ from utils._folgas_dashboard import _conformidade, _distribuicao_folgas, _resumo
 
 
 class TestParserEscalaFolgas(unittest.TestCase):
+    def test_carrega_e_combina_abas_mensais_do_xlsx(self) -> None:
+        abas = {
+            "Dezembro 2026": [
+                ["Escala dezembro 2026"],
+                ["RE", "LOGIN", "Colaborador", "Qui", "Sex"],
+                ["", "", "", "31/12", "01/01"],
+                ["1", "Z123456", "Pessoa de Teste", "T", "F"],
+            ],
+            "Janeiro 2027": [
+                ["Escala janeiro 2027"],
+                ["RE", "LOGIN", "Colaborador", "Sex", "Sáb"],
+                ["", "", "", "01/01", "02/01"],
+                ["1", "Z123456", "Pessoa de Teste", "T", "F"],
+                ["2", "Z654321", "Outra Pessoa", "F", "T"],
+            ],
+        }
+        conteudo = BytesIO()
+        with pd.ExcelWriter(conteudo, engine="openpyxl") as writer:
+            for nome, linhas in abas.items():
+                largura = max(len(linha) for linha in linhas)
+                linhas_preenchidas = [
+                    linha + [""] * (largura - len(linha))
+                    for linha in linhas
+                ]
+                pd.DataFrame(linhas_preenchidas).to_excel(
+                    writer,
+                    sheet_name=nome,
+                    header=False,
+                    index=False,
+                )
+
+        escala = parse_sheets(_as_sheets_from_xlsx(conteudo.getvalue()))
+        registros = {registro["login"]: registro for registro in escala["records"]}
+        self.assertEqual(
+            escala["dates"],
+            [date(2026, 12, 31), date(2027, 1, 1), date(2027, 1, 2)],
+        )
+        self.assertEqual(registros["Z123456"]["dias"][date(2026, 12, 31)], "T")
+        self.assertEqual(registros["Z123456"]["dias"][date(2027, 1, 1)], "T")
+        self.assertEqual(registros["Z123456"]["dias"][date(2027, 1, 2)], "F")
+        self.assertEqual(registros["Z654321"]["dias"][date(2027, 1, 1)], "F")
+
     def test_parseia_dias_e_ajusta_virada_do_ano_no_csv(self) -> None:
         rows = [
             ["ESCALA CORRIGIDA | 16/12/2026 A 03/01/2027"],
@@ -310,6 +356,41 @@ class TestLegendaEscalaFolgas(unittest.TestCase):
         self.assertIn("<span class='folgas-day-code'>FALTA</span>", texto)
         for descricao in ("Folga trabalhada", "Suspensão", "Licença paternidade", "Atestado", "Falta"):
             self.assertIn(f"<div class='folgas-day-label'>{descricao}</div>", texto)
+
+    def test_seletor_alterna_entre_dezembro_2026_e_janeiro_2027(self) -> None:
+        inicio = date(2026, 12, 16)
+        datas = [inicio + timedelta(days=offset) for offset in range(47)]
+        records = [{
+            "nome": "PESSOA UM", "login": "Z1", "resumo": {},
+            "dias": dict.fromkeys(datas, "T"),
+        }]
+        path = Path(__file__).resolve().parents[1] / "pages" / "folgas.py"
+        at = AppTest.from_file(str(path))
+        at.session_state["authenticated"] = True
+        at.session_state["is_admin"] = False
+        at.session_state["user_info"] = {
+            "tecnico": "PESSOA UM", "login": "Z1", "user": "PESSOA.UM", "perfil": "TÉCNICO",
+        }
+        with patch("utils._folgas.carregar_escala", return_value={"records": records, "dates": datas}):
+            at.run(timeout=30)
+            self.assertEqual(at.selectbox[0].options, ["Dezembro 2026", "Janeiro 2027"])
+            texto_dezembro = "\n".join(item.value for item in at.markdown)
+            self.assertIn("16 de dezembro de 2026 a 31 de dezembro de 2026", texto_dezembro)
+            self.assertIn("16 dias de escala", texto_dezembro)
+            self.assertNotIn("<div class='folgas-day-month'>JAN 2027</div>", texto_dezembro)
+
+            at.selectbox[0].set_value("Janeiro 2027")
+            at.run(timeout=30)
+            texto_janeiro = "\n".join(item.value for item in at.markdown)
+            self.assertIn("1 de janeiro de 2027 a 31 de janeiro de 2027", texto_janeiro)
+            self.assertIn("31 dias de escala", texto_janeiro)
+            self.assertIn("<div class='folgas-day-num'>31</div>", texto_janeiro)
+
+            at.selectbox[0].set_value("Dezembro 2026")
+            at.run(timeout=30)
+            texto_dezembro = "\n".join(item.value for item in at.markdown)
+            self.assertIn("16 de dezembro de 2026 a 31 de dezembro de 2026", texto_dezembro)
+        self.assertEqual([item.value for item in at.exception], [])
 
     def test_legenda_tambem_aparece_na_visao_da_equipe(self) -> None:
         at = self.executar(admin=True)
