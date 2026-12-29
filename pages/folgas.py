@@ -325,6 +325,15 @@ opcoes_mes = [
     f"{meses_nomes[mes - 1].capitalize()} {ano}"
     for ano, mes in meses_disponiveis
 ]
+col_seletor, _ = st.columns([1, 3])
+with col_seletor:
+    with st.container(key="folgas-mes-selector"):
+        st.selectbox(
+            "Mês do calendário",
+            opcoes_mes,
+            key="mes_calendario_folgas",
+        )
+
 mes_selecionado = st.session_state.get("mes_calendario_folgas", opcoes_mes[0])
 if mes_selecionado not in opcoes_mes:
     mes_selecionado = opcoes_mes[0]
@@ -374,15 +383,6 @@ k1, k2, k3 = st.columns(3)
 render_kpi(k1, "Folgas no período", str(len(folgas)), "F · FC · FF", tema="azul", colorida=True)
 render_kpi(k2, "Próximas folgas", str(len(proximas)), "A partir de hoje", tema="verde", colorida=True)
 render_kpi(k3, "Domingos de folga", str(domingos), "No período da escala", tema="laranja", colorida=True)
-
-_, col_seletor = st.columns([3, 1])
-with col_seletor:
-    with st.container(key="folgas-mes-selector"):
-        st.selectbox(
-            "Mês do calendário",
-            opcoes_mes,
-            key="mes_calendario_folgas",
-        )
 
 render_calendar(registro_pessoal, datas_exibicao)
 render_legenda()
